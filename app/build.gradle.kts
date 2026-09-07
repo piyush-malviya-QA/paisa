@@ -13,8 +13,8 @@ android {
         applicationId = "dev.piyush.paisa"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "2.1"
+        versionCode = 5
+        versionName = "2.2"
     }
     buildTypes {
         release {
@@ -46,6 +46,8 @@ dependencies {
     implementation("androidx.navigation:navigation-compose:2.8.2")
     implementation("androidx.room:room-runtime:$room")
     implementation("androidx.room:room-ktx:$room")
+    implementation("androidx.glance:glance-appwidget:1.1.1")
+    implementation("androidx.glance:glance-material3:1.1.1")
     ksp("androidx.room:room-compiler:$room")
     testImplementation("junit:junit:4.13.2")
 }

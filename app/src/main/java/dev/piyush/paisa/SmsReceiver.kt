@@ -28,6 +28,8 @@ class SmsReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 Repo(app, PaisaDb.get(app).dao()).ingest(sender, ts, body)
+                // The balance just moved. Redraw the home screen widget.
+                dev.piyush.paisa.widget.refreshBalanceWidget(app)
             } catch (e: Exception) {
                 // Never let a bad message kill the receiver.
             } finally {

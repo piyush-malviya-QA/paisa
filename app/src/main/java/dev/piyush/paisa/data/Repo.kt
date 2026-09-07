@@ -9,6 +9,32 @@ import dev.piyush.paisa.parse.Parser
 
 const val KEY_CUTOFF = "cutoffTs"
 
+/**
+ * Accounts the user deleted on purpose.
+ *
+ * An account id is only "$bank:$last4", and both discovery and every incoming
+ * message create one on sight. Without this list a deleted account would come
+ * back, under its default name, on the next SMS from that bank. Kept in the
+ * settings table rather than a column on `accounts`, because the database falls
+ * back to a destructive migration and a schema bump would wipe real user data.
+ */
+const val KEY_DELETED = "deletedAccounts"
+
+/**
+ * The id an account gets, whether the parser found it in a message or the user
+ * typed it in. Both paths must agree or a manual account and its first real SMS
+ * become two accounts.
+ */
+fun accountId(bank: String, last4: String): String = "$bank:$last4"
+
+/** Serialising the deleted-account list into the one settings row that holds it. */
+object DeletedAccounts {
+    fun parse(raw: String?): Set<String> =
+        raw?.split("\n")?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet() ?: emptySet()
+
+    fun encode(ids: Set<String>): String = ids.sorted().joinToString("\n")
+}
+
 /** How long after asking a bank we still treat an incoming SMS as the answer. */
 const val REPLY_WINDOW_MS = 30 * 60 * 1000L
 private val LAST4 = Regex("""[*xX#]{2,}\s*(\d{4,})""")
@@ -19,7 +45,7 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
 
     fun accountIdOf(p: Parsed): String? {
         val l4 = p.last4 ?: return null
-        return "${p.bank}:$l4"
+        return accountId(p.bank, l4)
     }
 
     private fun typeOf(p: Parsed): String = when (p.acctType) {
@@ -39,6 +65,49 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
 
     suspend fun cutoff(): Long = dao.setting(KEY_CUTOFF)?.toLongOrNull() ?: 0L
 
+    // ------------------------------------------------------------------ add and delete
+    suspend fun deletedIds(): Set<String> = DeletedAccounts.parse(dao.setting(KEY_DELETED))
+
+    private suspend fun setDeletedIds(ids: Set<String>) =
+        dao.putSetting(Setting(KEY_DELETED, DeletedAccounts.encode(ids)))
+
+    /**
+     * Adds an account the user typed in. It uses the same id as a discovered one,
+     * so when a message from this account finally arrives it attaches here instead
+     * of creating a duplicate. That is the point of adding one by hand: a card can
+     * carry its credit limit before the first SMS ever lands.
+     */
+    suspend fun addAccountManually(
+        bank: String, last4: String, type: String,
+        name: String, creditLimit: Double? = null, linkedTo: String? = null
+    ): Account {
+        val b = bank.trim().uppercase()
+        val l4 = if (type == TYPE_FASTAG) "FASTAG" else last4.trim().takeLast(4)
+        val acc = Account(
+            id = accountId(b, l4), bank = b, last4 = l4, type = type,
+            name = name.trim().ifBlank { defaultName(b, l4, type) },
+            creditLimit = if (type == TYPE_CARD) creditLimit else null,
+            linkedTo = if (type == TYPE_BANK) linkedTo else null
+        )
+        dao.addAccount(acc)
+        // Adding it back is how a delete is undone.
+        setDeletedIds(deletedIds() - acc.id)
+        seedCommandsFor(b)
+        return acc
+    }
+
+    /**
+     * Removes an account and everything recorded against it, then remembers the id
+     * so no later message quietly recreates it.
+     */
+    suspend fun deleteAccount(a: Account) {
+        dao.clearLinksTo(a.id)
+        dao.deleteTxnsFor(a.id)
+        dao.deleteAnchorsFor(a.id)
+        dao.deleteAccount(a.id)
+        setDeletedIds(deletedIds() + a.id)
+    }
+
     // ------------------------------------------------------------------ discovery
     /**
      * Reads the whole inbox ONCE, but only to learn which accounts and cards exist.
@@ -49,6 +118,7 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
         var read = 0
         var newest = 0L
         val known = dao.accountsNow().map { it.id }.toHashSet()
+        val deleted = deletedIds()
         val added = HashSet<String>()
 
         val cursor = ctx.contentResolver.query(
@@ -68,7 +138,7 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
                 if (ts > newest) newest = ts
                 val p = Parser.parse(sender, body) ?: continue
                 val accId = accountIdOf(p) ?: continue
-                if (accId in known) continue
+                if (accId in known || accId in deleted) continue
                 val type = typeOf(p)
                 dao.addAccount(
                     Account(
@@ -151,6 +221,9 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
             ?: return 0 to "not a transaction (promotion, OTP or notice)"
         val accId = accountIdOf(p)
         val known = HashSet(dao.accountsNow().map { it.id })
+
+        if (accId != null && accId !in known && accId in deletedIds())
+            return 0 to "account $accId was deleted, not counted"
 
         if (accId != null && accId !in known) {
             val type = typeOf(p)

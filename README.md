@@ -12,6 +12,8 @@ Everything stays on the phone. The app has no internet permission.
 - Tracks bank balances and credit card outstanding.
 - Asks your bank for the current balance by missed call or SMS.
 - Shows anything it was unsure about in a Review screen.
+- Puts your total across all bank accounts on the home screen, as a widget.
+- Lets you add, delete and retype an account or card by hand in Setup.
 
 ## How the money math works
 

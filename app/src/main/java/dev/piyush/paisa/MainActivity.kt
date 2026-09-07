@@ -5,31 +5,39 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.piyush.paisa.ui.*
 
-private data class Tab(val label: String, val icon: ImageVector)
+private data class Tab(val label: String, val icon: ImageVector, val selected: ImageVector)
 
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme()) {
-                Surface(Modifier.fillMaxSize()) { App() }
+            PaisaTheme {
+                Surface(
+                    Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.surface
+                ) { App() }
             }
         }
     }
@@ -78,30 +86,49 @@ fun App() {
     }
 
     val tabs = listOf(
-        Tab("Home", Icons.Default.Home),
-        Tab("Accounts", Icons.Default.AccountBalance),
-        Tab("Activity", Icons.Default.ReceiptLong),
-        Tab("Review", Icons.Default.HelpOutline),
-        Tab("Setup", Icons.Default.Settings)
+        Tab("Home", Icons.Outlined.Home, Icons.Filled.Home),
+        Tab("Accounts", Icons.Outlined.AccountBalance, Icons.Filled.AccountBalance),
+        Tab("Activity", Icons.Outlined.ReceiptLong, Icons.Filled.ReceiptLong),
+        Tab("Review", Icons.Outlined.HelpOutline, Icons.Filled.Help),
+        Tab("Setup", Icons.Outlined.Settings, Icons.Filled.Settings)
     )
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text(tabs[tab].label) }) },
+        containerColor = MaterialTheme.colorScheme.surface,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        if (tab == 0) "Paisa" else tabs[tab].label,
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface
+                )
+            )
+        },
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            NavigationBar {
+            NavigationBar(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                tonalElevation = 0.dp
+            ) {
                 tabs.forEachIndexed { i, t ->
+                    val selected = tab == i
                     NavigationBarItem(
-                        selected = tab == i,
+                        selected = selected,
                         onClick = { tab = i },
                         icon = {
+                            val icon = if (selected) t.selected else t.icon
                             if (i == 3 && ui.reviewCount > 0)
                                 BadgedBox(badge = { Badge { Text(ui.reviewCount.toString()) } }) {
-                                    Icon(t.icon, t.label)
+                                    Icon(icon, t.label)
                                 }
-                            else Icon(t.icon, t.label)
+                            else Icon(icon, t.label)
                         },
-                        label = { Text(t.label, fontSize = 10.sp) }
+                        label = { Text(t.label, style = MaterialTheme.typography.labelSmall) }
                     )
                 }
             }
@@ -126,20 +153,54 @@ fun LocalContextCompat() = androidx.compose.ui.platform.LocalContext.current
 fun PermissionGate(onAsk: () -> Unit) {
     Box(Modifier.fillMaxSize().padding(28.dp), Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(Icons.Default.Sms, null, Modifier.size(56.dp))
-            Spacer(Modifier.height(16.dp))
-            Text("Paisa reads your bank SMS", style = MaterialTheme.typography.titleLarge)
-            Spacer(Modifier.height(10.dp))
+            Box(
+                Modifier.size(88.dp).clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.Sms, null, Modifier.size(38.dp),
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
+            Spacer(Modifier.height(24.dp))
+            Text("Paisa reads your bank SMS", style = MaterialTheme.typography.headlineSmall)
+            Spacer(Modifier.height(14.dp))
             Text(
                 "It reads your inbox once to find your accounts and cards. " +
                         "After that it logs every new transaction on its own.\n\n" +
                         "It can also ask your bank for a balance, by missed call or SMS, " +
-                        "but only when you tap.\n\n" +
-                        "The app has no internet permission. Your data stays on this phone.",
-                textAlign = TextAlign.Center, fontSize = 13.sp
+                        "but only when you tap.",
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(20.dp))
-            Button(onClick = onAsk) { Text("Allow SMS access") }
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.secondaryContainer
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Default.Lock, null, Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "No internet permission. Your data stays on this phone.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+            Button(
+                onClick = onAsk,
+                contentPadding = PaddingValues(horizontal = 26.dp, vertical = 14.dp)
+            ) { Text("Allow SMS access") }
         }
     }
 }

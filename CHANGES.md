@@ -352,3 +352,98 @@ into a fix.
 
 ### Tests
 32 tests, all pass. Parse rate on the February corpus is unchanged at 98.4%.
+
+## 2026-09-07 - version 2.2, new look, home screen widget, account editing
+
+Three pieces of work: a proper theme, a balance widget, and the ability to add,
+delete and retype accounts by hand.
+
+### The look
+
+The app had one hardcoded `lightColorScheme()` and three hardcoded colours,
+`GREEN`, `RED` and `AMBER`, that were only legible on a white background. There was
+no dark mode at all.
+
+`ui/Theme.kt` replaces both. A full Material 3 scheme in light and dark built on a
+deep emerald, and a `MoneyColors` set carried through `LocalMoneyColors` so an
+amount stays readable on either background. Amounts use tabular figures so a column
+of numbers lines up on the decimal point.
+
+**Dynamic colour is off by default.** It was on first. The wallpaper palette fought
+the green and red that the money semantics depend on: indigo buttons beside green
+account chips. The parameter is still there for anyone who wants it.
+
+The screens keep the same five tabs and the same flows. Home leads with one balance
+instead of a 2x2 tile grid, accounts carry a bank monogram, transactions group by day
+with the day's spend in the header, and empty states say something useful.
+
+### The widget
+
+`widget/BalanceWidget.kt`, built with Glance. It shows the total across every bank
+account and each account under it with a confirmed, estimated or needs-balance dot.
+It resizes, collapses to the total alone when short, and opens the app when tapped.
+
+**Its refresh button only recomputes from the database.** It never texts or calls a
+bank. That stays a deliberate tap inside the app, because it costs money.
+
+`data/Portfolio.kt` was lifted out of `Vm.build()` so the app and the widget compute
+the same rollup. There is now one answer to "how much is in my bank accounts".
+
+**A bug worth recording.** The first version loaded its data outside `provideContent`.
+Glance's `updateAll` recomposes the existing composition, so it replayed the value
+captured once and the widget silently never changed. It compiled and looked correct;
+only putting a real transaction through the emulator caught it. The data is now read
+inside the composition.
+
+### Adding, deleting and retyping accounts
+
+**Add.** A dialog in Setup. It builds the id with the same `accountId()` function
+discovery uses, so a hand-typed account and its first real SMS meet up instead of
+becoming two accounts. That is the point: a card can carry its credit limit before
+the first message ever arrives.
+
+**Delete.** An account id is only `bank:last4`, and both discovery and every incoming
+message create one on sight. A plain delete would last until the next SMS from that
+bank. So a deleted id is remembered in a `deletedAccounts` setting, and discovery and
+ingest skip it. The message log says `account SBI:4444 was deleted, not counted`
+rather than dropping it silently. Re-adding the account undoes the deletion.
+
+The list lives in the settings table, not a new column on `accounts`. The database
+falls back to a destructive migration, so a schema bump would wipe real user data.
+
+**Retype.** The old two-step, pick "Bank account" then answer "is this a debit card of
+another account?", meant anything the parser tagged as a card was stuck as a credit
+card. There is now one choice of four: bank account, credit card, debit card, wallet.
+A debit card reveals a picker for the account it spends from, and commits nothing
+until one is chosen, because a debit card is that link and guessing it would move
+money to the wrong account.
+
+**Changing the type rewrites the stored transaction kinds.** `Balance.sign()` counts
+`CARD_*` only for a credit card and `DEBIT`/`CREDIT` only for everything else. Without
+the remap an account keeps its history but stops counting it, and the balance goes
+quietly wrong. Converting a card to a debit card maps `CARD_SPEND` to `DEBIT` and
+`CARD_PAYMENT`/`CARD_REFUND` to `CREDIT`; the reverse direction maps back.
+
+### Files
+
+| File | What changed |
+|---|---|
+| `ui/Theme.kt` | New. Light and dark schemes, money colours, shapes, type. |
+| `ui/Screens.kt` | Rebuilt against the theme. Add dialog, delete, four-way type picker. |
+| `MainActivity.kt` | `PaisaTheme`, edge to edge, filled icons on the selected tab. |
+| `data/Portfolio.kt` | New. The account rollup, shared by the app and the widget. |
+| `widget/BalanceWidget.kt` | New. The Glance widget. |
+| `widget/BalanceWidgetReceiver.kt` | New. Provider plus `refreshBalanceWidget`. |
+| `data/Repo.kt` | `accountId`, `DeletedAccounts`, manual add, delete with suppression. |
+| `data/Db.kt` | Delete and kind-remap queries. No schema change, still version 4. |
+| `ui/Vm.kt` | Uses `Portfolio`. Add, delete, `setAccountShape`. Widget refresh. |
+| `parse/Parser.kt` | `knownBanks`, so the add dialog is not a second hardcoded list. |
+| `SmsReceiver.kt` | Refreshes the widget after a message lands. |
+| `res/values-night/` | New. Night theme and window background. |
+| `test/PortfolioTest.kt` | New. 7 tests on the shared rollup. |
+| `test/AccountEditTest.kt` | New. 11 tests on ids, the delete list, and the kind remap. |
+
+### Tests
+50 tests, all pass. The delete cascade itself is SQL in the DAO and this project has
+no instrumented test setup, so that part is covered only by the emulator run, not by
+a test. Worth adding if it grows.
