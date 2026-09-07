@@ -1,1 +1,5 @@
-<resources><string name="app_name">Paisa</string></resources>
+<resources>
+    <string name="app_name">Paisa</string>
+    <string name="widget_name">Balance</string>
+    <string name="widget_description">Money across all your bank accounts</string>
+</resources>
