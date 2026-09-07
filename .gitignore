@@ -1,0 +1,25 @@
+# Gradle / Android build output
+.gradle/
+build/
+app/build/
+captures/
+.cxx/
+
+# Local machine config, never commit
+local.properties
+*.keystore
+*.jks
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+
+# Python cache from the rule generator
+tools/__pycache__/
+tools/*.pyc
+
+# Real SMS data. Personal, never commit.
+tools/sms.json
+app/src/test/resources/corpus.tsv
+tools/Parser.kt

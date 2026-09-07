@@ -1,0 +1,216 @@
+package dev.piyush.paisa.data
+
+import androidx.room.*
+import kotlinx.coroutines.flow.Flow
+
+const val TYPE_BANK = "BANK"
+const val TYPE_CARD = "CARD"
+const val TYPE_FASTAG = "FASTAG"
+
+@Entity(tableName = "accounts")
+data class Account(
+    @PrimaryKey val id: String,          // e.g. "HDFC:1111:BANK"
+    val bank: String,
+    val last4: String,
+    val type: String,
+    val name: String,                    // user friendly name
+    val creditLimit: Double? = null,     // cards only
+    val linkedTo: String? = null,        // debit card -> bank account id
+    val fromCard: Boolean = false,       // discovered from a card number, not an account number
+    val hidden: Boolean = false
+)
+
+@Entity(
+    tableName = "txns",
+    indices = [Index(value = ["smsKey"], unique = true), Index("accountId"), Index("ts")]
+)
+data class Txn(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val smsKey: String,                  // sender|ts|hash(body) -> makes re-scan idempotent
+    val accountId: String?,
+    val ts: Long,
+    val kind: String,
+    val amount: Double?,
+    val party: String?,
+    val ruleId: String?,
+    val statedBalance: Double?,
+    val availableLimit: Double?,
+    val currency: String,
+    val confidence: Double,
+    val needsReview: Boolean,
+    val excluded: Boolean = false,       // user marked "not a transaction"
+    val sender: String,
+    val body: String
+)
+
+/** A balance the user typed in by hand. Acts as an anchor from that moment on. */
+@Entity(tableName = "anchors")
+data class ManualAnchor(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val accountId: String,
+    val ts: Long,
+    val balance: Double
+)
+
+/** Simple key/value store. Holds the cutoff timestamp for "new messages only". */
+@Entity(tableName = "settings")
+data class Setting(@PrimaryKey val key: String, val value: String)
+
+/**
+ * How to ask one bank for a balance. Shipped with best known defaults, but every
+ * field is editable in Setup, because banks change these codes without notice.
+ */
+@Entity(tableName = "bank_commands")
+data class BankCommand(
+    @PrimaryKey val bank: String,
+    val smsTo: String,            // shortcode to text
+    val smsBody: String,          // {last4} is replaced with the account digits
+    val callNumber: String,       // missed call number, usually free
+    val enabled: Boolean = true
+)
+
+/** Records that we asked a bank for a balance, so the reply can be matched to it. */
+@Entity(tableName = "balance_requests")
+data class BalanceRequest(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val bank: String,
+    val accountId: String,
+    val ts: Long,
+    val answered: Boolean = false
+)
+
+/**
+ * Every message the app received from a bank, with what it decided to do.
+ * This is the only way to see why something did not parse, so it is kept small
+ * and shown in Setup.
+ */
+@Entity(tableName = "raw_log")
+data class RawLog(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val ts: Long,
+    val sender: String,
+    val body: String,
+    val outcome: String
+)
+
+/** A correction the user made in the review screen. Becomes a local learned rule. */
+@Entity(tableName = "learned")
+data class Learned(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val senderTag: String,
+    val signature: String,               // digits masked, first 90 chars
+    val kind: String,
+    val accountId: String
+)
+
+@Dao
+interface PaisaDao {
+    // accounts
+    @Query("SELECT * FROM accounts ORDER BY type, bank, last4")
+    fun accounts(): Flow<List<Account>>
+    @Query("SELECT * FROM accounts")
+    suspend fun accountsNow(): List<Account>
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun addAccount(a: Account)
+    @Update suspend fun updateAccount(a: Account)
+    @Query("SELECT * FROM accounts WHERE id = :id")
+    suspend fun account(id: String): Account?
+
+    // transactions
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun addTxn(t: Txn): Long
+    @Update suspend fun updateTxn(t: Txn)
+    @Query("SELECT * FROM txns WHERE excluded = 0 AND needsReview = 0 ORDER BY ts DESC LIMIT :limit")
+    fun recent(limit: Int): Flow<List<Txn>>
+    @Query("SELECT * FROM txns WHERE accountId = :acc AND excluded = 0 AND needsReview = 0 ORDER BY ts DESC")
+    fun forAccount(acc: String): Flow<List<Txn>>
+    @Query("SELECT * FROM txns WHERE accountId = :acc AND excluded = 0 AND needsReview = 0 ORDER BY ts ASC")
+    suspend fun forAccountAsc(acc: String): List<Txn>
+    @Query("SELECT * FROM txns WHERE excluded = 0 ORDER BY ts ASC")
+    fun allAsc(): Flow<List<Txn>>
+    @Query("SELECT * FROM txns WHERE needsReview = 1 AND excluded = 0 ORDER BY ts DESC")
+    fun review(): Flow<List<Txn>>
+    @Query("SELECT COUNT(*) FROM txns WHERE excluded = 0 AND needsReview = 0 AND ts >= :from")
+    fun countSince(from: Long): Flow<Int>
+    @Query("SELECT COUNT(*) FROM txns")
+    suspend fun total(): Int
+    @Query("SELECT MAX(ts) FROM txns")
+    suspend fun latestTs(): Long?
+    @Query("DELETE FROM txns") suspend fun wipeTxns()
+
+    // anchors
+    @Insert suspend fun addAnchor(a: ManualAnchor)
+    @Query("SELECT * FROM anchors WHERE accountId = :acc ORDER BY ts DESC LIMIT 1")
+    suspend fun latestAnchor(acc: String): ManualAnchor?
+    @Query("SELECT * FROM anchors") fun anchors(): Flow<List<ManualAnchor>>
+
+    // raw message log
+    @Insert suspend fun addLog(l: RawLog)
+    @Query("SELECT * FROM raw_log ORDER BY ts DESC LIMIT 200")
+    fun logs(): Flow<List<RawLog>>
+    @Query("SELECT * FROM raw_log ORDER BY ts DESC LIMIT 200")
+    suspend fun logsNow(): List<RawLog>
+    @Query("DELETE FROM raw_log WHERE id NOT IN (SELECT id FROM raw_log ORDER BY ts DESC LIMIT 200)")
+    suspend fun trimLog()
+    @Query("DELETE FROM raw_log") suspend fun wipeLog()
+
+    // settings
+    @Query("SELECT value FROM settings WHERE key = :k")
+    suspend fun setting(k: String): String?
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putSetting(s: Setting)
+
+    // bank commands
+    @Query("SELECT * FROM bank_commands ORDER BY bank")
+    fun bankCommands(): Flow<List<BankCommand>>
+    @Query("SELECT * FROM bank_commands WHERE bank = :b")
+    suspend fun bankCommand(b: String): BankCommand?
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun seedCommand(c: BankCommand)
+    @Update suspend fun updateCommand(c: BankCommand)
+
+    // balance requests
+    @Insert suspend fun addRequest(r: BalanceRequest): Long
+    @Query("SELECT * FROM balance_requests WHERE bank = :bank AND answered = 0 AND ts >= :after ORDER BY ts DESC LIMIT 1")
+    suspend fun openRequest(bank: String, after: Long): BalanceRequest?
+    @Query("UPDATE balance_requests SET answered = 1 WHERE id = :id")
+    suspend fun markAnswered(id: Long)
+
+    // learned rules
+    @Insert suspend fun addLearned(l: Learned)
+    @Query("SELECT * FROM learned") suspend fun learnedNow(): List<Learned>
+
+    // how many transactions each account has, used to pick a bank's main account
+    @Query("SELECT accountId AS id, COUNT(*) AS n FROM txns WHERE accountId IS NOT NULL AND excluded = 0 GROUP BY accountId")
+    suspend fun txnCounts(): List<AccountCount>
+}
+
+data class AccountCount(val id: String, val n: Int)
+
+@Database(
+    entities = [Account::class, Txn::class, ManualAnchor::class, Learned::class,
+        Setting::class, BankCommand::class, BalanceRequest::class, RawLog::class],
+    version = 4, exportSchema = false
+)
+abstract class PaisaDb : RoomDatabase() {
+    abstract fun dao(): PaisaDao
+
+    companion object {
+        @Volatile private var instance: PaisaDb? = null
+
+        /**
+         * One database for the whole app.
+         *
+         * The screens and the SMS receiver used to build their own copies. Two Room
+         * instances do not share change notifications, so a transaction saved by the
+         * receiver never reached the screens. They also disagreed about migration,
+         * which could stop the receiver from opening the database at all.
+         */
+        fun get(ctx: android.content.Context): PaisaDb =
+            instance ?: synchronized(this) {
+                instance ?: Room.databaseBuilder(
+                    ctx.applicationContext, PaisaDb::class.java, "paisa.db"
+                ).fallbackToDestructiveMigration(true).build().also { instance = it }
+            }
+    }
+}
