@@ -149,7 +149,7 @@ fun App() {
     ) { pad ->
         Box(Modifier.padding(pad)) {
             when (tab) {
-                0 -> HomeScreen(vm, ui) { tab = 3 }
+                0 -> HomeScreen(ui) { tab = 3 }
                 1 -> AccountsScreen(vm, ui)
                 2 -> TxnScreen(vm, ui)
                 3 -> ReviewScreen(vm, ui)

@@ -14,6 +14,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.TrendingDown
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -211,55 +213,54 @@ fun EmptyState(icon: androidx.compose.ui.graphics.vector.ImageVector, title: Str
 
 // ------------------------------------------------------------------ 1. Home
 
+/**
+ * Home used to repeat the Accounts tab: the same cards, over the same lists,
+ * from the same state. It now answers what that tab cannot. Where the money
+ * went, who received it, and whether this month is worse than the last one.
+ *
+ * Nothing here needs spending categories. The two axes are time and payee, and
+ * the stored bank messages already carry both.
+ *
+ * Every section below hides itself until it has enough data to be honest. On a
+ * fresh install only the payee and cash flow sections can say anything, so only
+ * those appear, and [UnlocksCard] says what arrives later.
+ */
 @Composable
-fun HomeScreen(vm: Vm, ui: UiState, onGoReview: () -> Unit) {
+fun HomeScreen(ui: UiState, onGoReview: () -> Unit) {
+    if (ui.allAccounts.isEmpty()) {
+        EmptyState(
+            Icons.Default.Insights,
+            "Nothing to show yet",
+            "Open Setup and tap “Find my accounts”. Paisa reads your inbox once to see what you have."
+        )
+        return
+    }
+
+    val ins = ui.insights
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = gutter, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item { HeroBalance(ui) }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.weight(1f)) {
-                    StatTile(
-                        "Card outstanding",
-                        money(ui.totalCardOutstanding),
-                        if (ui.cards.size == 1) "1 card" else "${ui.cards.size} cards",
-                        if (ui.totalCardOutstanding > 0) moneyColors.negative else null
-                    )
-                }
-                Box(Modifier.weight(1f)) {
-                    StatTile(
-                        "Spent this month",
-                        money(ui.spentThisMonth),
-                        "${ui.txnCountThisMonth} transactions"
-                    )
-                }
-            }
-        }
         if (ui.reviewCount > 0) item { ReviewBanner(ui.reviewCount, onGoReview) }
 
-        if (ui.banks.isEmpty() && ui.wallets.isEmpty() && ui.cards.isEmpty()) {
-            item {
-                Spacer(Modifier.height(40.dp))
-                Text(
-                    "No accounts yet. Open Setup and tap “Find my accounts”.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+        if (!ins.hasData) {
+            item { WaitingCard() }
+            item { Spacer(Modifier.height(72.dp)) }
+            return@LazyColumn
         }
 
-        val everyday = ui.banks + ui.wallets
-        if (everyday.isNotEmpty()) {
-            item { SectionTitle("Accounts", "${everyday.size}") }
-            items(everyday, key = { it.account.id }) { AccountCard(it, vm) }
-        }
-        if (ui.cards.isNotEmpty()) {
-            item { SectionTitle("Credit cards", "${ui.cards.size}") }
-            items(ui.cards, key = { it.account.id }) { AccountCard(it, vm) }
-        }
+        item { MonthPulse(ins) }
+        item { TrendCard(ins) }
+        if (ins.topPayees.isNotEmpty()) item { TopPayeesCard(ins) }
+        if (ins.hasLastMonth && ins.movers.isNotEmpty()) item { MoversCard(ins) }
+        if (ins.repeats.isNotEmpty()) item { RepeatsCard(ins) }
+        if (ins.peopleTotal > 0 || ins.merchantTotal > 0) item { PeopleShopsCard(ins) }
+        if (ins.topSources.isNotEmpty()) item { SourcesCard(ins) }
+        if (ins.months.size >= 2) item { MonthsCard(ins) }
+        if (ins.newPayees.isNotEmpty() && ins.monthsWithData >= 2) item { NewPayeesCard(ins) }
+        UnlocksLine(ins)?.let { line -> item { UnlocksCard(line) } }
         item { Spacer(Modifier.height(72.dp)) }
     }
 }
@@ -346,6 +347,483 @@ fun ReviewBanner(count: Int, onGoReview: () -> Unit) {
                 )
             }
             Icon(Icons.Default.ChevronRight, null, tint = m.caution)
+        }
+    }
+}
+
+// -------------------------------------------------------------- home sections
+
+/** The frame every insight sits in, so the column reads as one thing. */
+@Composable
+private fun InsightCard(
+    title: String,
+    trailing: String? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    title.uppercase(),
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelMedium,
+                    letterSpacing = 1.2.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (trailing != null) {
+                    Text(
+                        trailing,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun Footnote(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+}
+
+private fun percent(v: Double): String = "${kotlin.math.round(v * 100).toInt()}%"
+
+@Composable
+private fun WaitingCard() {
+    InsightCard("Home") {
+        Text("Waiting for the first bank message.", style = MaterialTheme.typography.bodyMedium)
+        Spacer(Modifier.height(4.dp))
+        Footnote("Spending, payees and month against month all fill in as messages arrive.")
+    }
+}
+
+/** Out, in, net, and how that compares with the same days of last month. */
+@Composable
+private fun MonthPulse(ins: InsightData) {
+    val m = moneyColors
+    val base = ins.spendSameDaysLastMonth
+    val diff = ins.spendThisMonth - base
+
+    InsightCard("This month", "day ${ins.dayOfMonth} of ${ins.daysThisMonth}") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                money(ins.spendThisMonth),
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.headlineMedium,
+                color = m.negative,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (ins.hasLastMonth && base > 0) {
+                val up = diff >= 0
+                DeltaPill(
+                    (if (up) "+" else "") + percent(diff / base),
+                    if (up) m.negative else m.positive,
+                    if (up) m.negativeContainer else m.positiveContainer
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Footnote(
+            if (ins.hasLastMonth && base > 0)
+                "Against ${money(base)} by this day last month"
+            else "Money out so far"
+        )
+
+        Spacer(Modifier.height(14.dp))
+        val out = ins.spendThisMonth
+        val income = ins.incomeThisMonth
+        val whole = out + income
+        SplitBar(
+            segments = listOf(
+                (if (whole > 0) (out / whole).toFloat() else 0f) to m.negative,
+                (if (whole > 0) (income / whole).toFloat() else 0f) to m.positive
+            ),
+            track = MaterialTheme.colorScheme.surfaceContainerHigh,
+            description = "Out ${money(out)}. In ${money(income)}."
+        )
+        Spacer(Modifier.height(10.dp))
+        Row {
+            Column(Modifier.weight(1f)) {
+                LegendDot(m.negative, "Out")
+                Text(money(out), style = numberStyle, color = m.negative)
+            }
+            Column(Modifier.weight(1f)) {
+                LegendDot(m.positive, "In")
+                Text(money(income), style = numberStyle, color = m.positive)
+            }
+            Column(Modifier.weight(1f)) {
+                LegendDot(MaterialTheme.colorScheme.onSurfaceVariant, "Net")
+                val net = income - out
+                Text(
+                    (if (net >= 0) "+" else "") + money(net),
+                    style = numberStyle,
+                    color = if (net >= 0) m.positive else m.negative
+                )
+            }
+        }
+
+        val extras = buildList {
+            ins.projectedMonthEnd?.let { add("On this pace the month ends at ${money(it)}.") }
+            if (ins.noSpendDays > 0) {
+                add(
+                    if (ins.noSpendDays == 1) "1 day with no spending."
+                    else "${ins.noSpendDays} days with no spending."
+                )
+            }
+            ins.biggest?.let { b ->
+                add("Biggest single payment ${money(b.amount)} on ${fmtDay.format(Date(b.ts))}.")
+            }
+            if (ins.internalTransfersExcluded > 0) {
+                add(
+                    if (ins.internalTransfersExcluded == 1)
+                        "1 credit card bill payment left out, so it is not counted twice."
+                    else "${ins.internalTransfersExcluded} credit card bill payments left out, " +
+                            "so they are not counted twice."
+                )
+            }
+        }
+        if (extras.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            extras.forEach { Footnote(it) }
+        }
+    }
+}
+
+/** This month's running spend over last month's, once there is a last month. */
+@Composable
+private fun TrendCard(ins: InsightData) {
+    val m = moneyColors
+    val faded = MaterialTheme.colorScheme.onSurfaceVariant
+
+    if (ins.hasLastMonth) {
+        val ahead = ins.spendThisMonth - ins.spendSameDaysLastMonth
+        InsightCard("Spending curve", "vs last month") {
+            DualLine(
+                current = ins.cumulativeThis,
+                previous = ins.cumulativeLast,
+                span = ins.daysThisMonth,
+                currentColor = m.negative,
+                previousColor = faded,
+                description = "Running spend. This month ${money(ins.spendThisMonth)}. " +
+                        "Last month ended at ${money(ins.spendLastMonthFull)}."
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                LegendDot(m.negative, "This month")
+                LegendDot(faded, "Last month")
+            }
+            Spacer(Modifier.height(8.dp))
+            Footnote(
+                if (ahead >= 0) "${money(ahead)} ahead of last month at this point."
+                else "${money(-ahead)} behind last month at this point."
+            )
+        }
+        return
+    }
+
+    InsightCard("Daily spending", "last ${ins.days.size} days") {
+        SparkBars(
+            values = ins.days.map { it.spend },
+            color = m.negative,
+            track = MaterialTheme.colorScheme.surfaceContainerHigh,
+            description = "Spending per day from " +
+                    "${fmtDay.format(Date(ins.days.first().start))} to " +
+                    "${fmtDay.format(Date(ins.days.last().start))}."
+        )
+        Spacer(Modifier.height(8.dp))
+        Footnote("One bar for each day. The curve against last month starts next month.")
+    }
+}
+
+@Composable
+private fun PayeeRow(name: String, value: String, share: Float, sub: String?, color: Color) {
+    Column(Modifier.padding(vertical = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                name,
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(value, style = numberStyle, color = color)
+        }
+        Spacer(Modifier.height(6.dp))
+        RankBar(share, color, MaterialTheme.colorScheme.surfaceContainerHigh)
+        if (sub != null) {
+            Spacer(Modifier.height(4.dp))
+            Footnote(sub)
+        }
+    }
+}
+
+/** Who took the money this month. */
+@Composable
+private fun TopPayeesCard(ins: InsightData) {
+    val m = moneyColors
+    val peak = ins.topPayees.maxOf { it.total }
+    InsightCard("Top payees", "this month") {
+        ins.topPayees.forEach { p ->
+            PayeeRow(
+                name = p.payee.name,
+                value = money(p.total),
+                share = if (peak > 0) (p.total / peak).toFloat() else 0f,
+                sub = if (p.count > 1)
+                    "${p.count} payments, last on ${fmtDay.format(Date(p.lastTs))}"
+                else fmtDay.format(Date(p.lastTs)),
+                color = m.negative
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Footnote(
+            "Top five took ${percent(ins.concentrationShare)} of what you spent."
+        )
+        if (ins.payeeCoverage < 0.95) {
+            Footnote(
+                "Names cover ${percent(ins.payeeCoverage)} of the spending. " +
+                        "Some banks never say who was paid."
+            )
+        }
+    }
+}
+
+/** The same payee in both months, so a rise or a fall is visible. */
+@Composable
+private fun MoversCard(ins: InsightData) {
+    val m = moneyColors
+    InsightCard("Biggest changes", "vs last month") {
+        ins.movers.forEach { mv ->
+            val up = mv.delta >= 0
+            val tint = if (up) m.negative else m.positive
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    if (up) Icons.AutoMirrored.Filled.TrendingUp
+                    else Icons.AutoMirrored.Filled.TrendingDown,
+                    null, Modifier.size(18.dp), tint = tint
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        mv.payee.name,
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Footnote("${money(mv.before)} to ${money(mv.now)}")
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    (if (up) "+" else "-") + money(kotlin.math.abs(mv.delta)),
+                    style = numberStyle,
+                    color = tint
+                )
+            }
+        }
+    }
+}
+
+/** Payments that come back every month, found without any category. */
+@Composable
+private fun RepeatsCard(ins: InsightData) {
+    val m = moneyColors
+    InsightCard("Repeat payments", "${ins.repeats.size}") {
+        ins.repeats.take(5).forEach { r ->
+            val missed = ins.missedRepeats.any { it.payee.key == r.payee.key }
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    when {
+                        missed -> Icons.Default.ErrorOutline
+                        r.seenThisMonth -> Icons.Default.CheckCircleOutline
+                        else -> Icons.Default.Autorenew
+                    },
+                    null,
+                    Modifier.size(18.dp),
+                    tint = when {
+                        missed -> m.caution
+                        r.seenThisMonth -> m.positive
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        r.payee.name,
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Footnote(
+                        when {
+                            missed -> "Usually by day ${r.expectedDay}. " +
+                                    "Last paid ${fmtDay.format(Date(r.lastTs))}."
+                            r.seenThisMonth -> "Paid this month. Seen in ${r.monthsSeen} months."
+                            else -> "Usually around day ${r.expectedDay}. " +
+                                    "Seen in ${r.monthsSeen} months."
+                        }
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(money(r.typical), style = numberStyle)
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Footnote("Found from the same payee, a steady amount, and a monthly gap.")
+    }
+}
+
+/** Money sent to a person against money paid to a shop. */
+@Composable
+private fun PeopleShopsCard(ins: InsightData) {
+    val cs = MaterialTheme.colorScheme
+    val whole = ins.peopleTotal + ins.merchantTotal
+    InsightCard("People and shops", "this month") {
+        SplitBar(
+            segments = listOf(
+                (if (whole > 0) (ins.peopleTotal / whole).toFloat() else 0f) to cs.tertiary,
+                (if (whole > 0) (ins.merchantTotal / whole).toFloat() else 0f) to cs.primary
+            ),
+            track = cs.surfaceContainerHigh,
+            description = "Sent to people ${money(ins.peopleTotal)}. " +
+                    "Paid to shops ${money(ins.merchantTotal)}."
+        )
+        Spacer(Modifier.height(12.dp))
+        Row {
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Person, null, Modifier.size(15.dp), tint = cs.tertiary)
+                    Spacer(Modifier.width(5.dp))
+                    Footnote("Sent to people")
+                }
+                Text(money(ins.peopleTotal), style = numberStyle, color = cs.tertiary)
+            }
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Storefront, null, Modifier.size(15.dp), tint = cs.primary)
+                    Spacer(Modifier.width(5.dp))
+                    Footnote("Paid to shops")
+                }
+                Text(money(ins.merchantTotal), style = numberStyle, color = cs.primary)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Footnote("A UPI handle or a phone number counts as a person.")
+    }
+}
+
+/** Where money came in from this month. */
+@Composable
+private fun SourcesCard(ins: InsightData) {
+    val m = moneyColors
+    val peak = ins.topSources.maxOf { it.total }
+    InsightCard("Who paid you", "this month") {
+        ins.topSources.forEach { p ->
+            PayeeRow(
+                name = p.payee.name,
+                value = money(p.total),
+                share = if (peak > 0) (p.total / peak).toFloat() else 0f,
+                sub = if (p.count > 1)
+                    "${p.count} payments, last on ${fmtDay.format(Date(p.lastTs))}"
+                else fmtDay.format(Date(p.lastTs)),
+                color = m.positive
+            )
+        }
+    }
+}
+
+@Composable
+private fun MonthsCard(ins: InsightData) {
+    val m = moneyColors
+    InsightCard("Month by month", "spending") {
+        MonthBars(
+            points = ins.months.map { it.label to it.spend },
+            color = m.negative,
+            track = MaterialTheme.colorScheme.surfaceContainerHigh,
+            description = ins.months.joinToString(". ") {
+                "${it.label}, out ${money(it.spend)}, in ${money(it.income)}"
+            }
+        )
+    }
+}
+
+@Composable
+private fun NewPayeesCard(ins: InsightData) {
+    InsightCard("New this month", "${ins.newPayees.size}") {
+        ins.newPayees.forEach { p ->
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    p.payee.name,
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(money(p.total), style = numberStyle)
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Footnote("Payees you had not paid before this month.")
+    }
+}
+
+/**
+ * What the home screen cannot show yet, and when it can. Better to say so than
+ * to draw a chart from two days of data.
+ */
+private fun UnlocksLine(ins: InsightData): String? {
+    val waiting = buildList {
+        if (!ins.hasLastMonth) add("month against month")
+        if (ins.repeats.isEmpty() && ins.monthsWithData < 3) add("repeat payments")
+        if (ins.months.size < 2) add("month by month")
+    }
+    if (waiting.isEmpty()) return null
+    val what = when (waiting.size) {
+        1 -> waiting[0]
+        2 -> "${waiting[0]} and ${waiting[1]}"
+        else -> waiting.dropLast(1).joinToString(", ") + " and " + waiting.last()
+    }
+    val watched = if (ins.daysOfHistory == 1) "1 day" else "${ins.daysOfHistory} days"
+    return "Still collecting: $what. Paisa has been watching for $watched, and it " +
+            "keeps only what arrives from now on, so these fill in as the months pass."
+}
+
+@Composable
+private fun UnlocksCard(line: String) {
+    Surface(
+        Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainer
+    ) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Default.Schedule, null,
+                Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.width(12.dp))
+            Footnote(line)
         }
     }
 }
@@ -592,7 +1070,7 @@ fun TxnScreen(vm: Vm, ui: UiState) {
         if (filter == null) all
         else all.filter { (effective[it.accountId] ?: it.accountId) == filter }
     }
-    val days = remember(list) { list.groupBy { startOfDay(it.ts) }.toList().sortedByDescending { it.first } }
+    val days = remember(list) { list.groupBy { Insights.startOfDay(it.ts) }.toList().sortedByDescending { it.first } }
 
     Column(Modifier.fillMaxSize()) {
         AccountFilterRow(ui, filter) { filter = it }
@@ -616,17 +1094,9 @@ fun TxnScreen(vm: Vm, ui: UiState) {
     }
 }
 
-private fun startOfDay(ts: Long): Long {
-    val c = Calendar.getInstance()
-    c.timeInMillis = ts
-    c.set(Calendar.HOUR_OF_DAY, 0); c.set(Calendar.MINUTE, 0)
-    c.set(Calendar.SECOND, 0); c.set(Calendar.MILLISECOND, 0)
-    return c.timeInMillis
-}
-
 @Composable
 private fun DayHeader(day: Long, rows: List<Txn>) {
-    val today = startOfDay(System.currentTimeMillis())
+    val today = Insights.startOfDay(System.currentTimeMillis())
     val label = when (day) {
         today -> "Today"
         today - 86_400_000L -> "Yesterday"
@@ -1076,14 +1546,32 @@ private fun ExpanderHeader(
     }
 }
 
+/**
+ * One account in Setup.
+ *
+ * Every box in this row used to be live. Some controls wrote to the database on
+ * a tap while others waited for Save, Save gave no sign that anything had
+ * happened, and there was nothing on screen to tell a typed edit apart from a
+ * saved one.
+ *
+ * The row is now read only until Edit is tapped. Edit takes a copy of the stored
+ * account, every control changes only that copy, and Save writes it in one go
+ * and puts the row back to read only. Cancel throws the copy away.
+ */
 @Composable
 fun SetupRow(a: Account, vm: Vm, ui: UiState) {
-    var name by remember(a.id) { mutableStateOf(a.name) }
-    var limit by remember(a.id) { mutableStateOf(a.creditLimit?.toString() ?: "") }
     var open by remember { mutableStateOf(false) }
-    var wantDebit by remember(a.id) { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+
+    // The edit in progress. Null means the row is read only. It is filled from
+    // the stored account at the moment Edit is tapped, so a change made anywhere
+    // else is never undone by a buffer left over from an earlier visit.
+    var draft by remember(a.id) { mutableStateOf<AccountDraft?>(null) }
+
     val merged = ui.allAccounts.firstOrNull { it.id == a.linkedTo }?.name
+    val parents = ui.allAccounts.filter {
+        it.id != a.id && it.type == TYPE_BANK && it.linkedTo == null
+    }
 
     Surface(
         Modifier.fillMaxWidth(),
@@ -1103,103 +1591,54 @@ fun SetupRow(a: Account, vm: Vm, ui: UiState) {
 
             AnimatedVisibility(open) {
                 Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
-                    OutlinedTextField(
-                        name, { name = it },
-                        label = { Text("Name") },
-                        singleLine = true, modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    FieldLabel("What is this?")
-                    // Tapping "Debit card" cannot commit until a parent is chosen:
-                    // a debit card IS its parent link, and picking one for the user
-                    // would silently move their money to the wrong account.
-                    val shape = if (wantDebit) Shape.DEBIT else shapeOf(a)
-                    ShapePicker(shape) { picked ->
-                        wantDebit = picked == Shape.DEBIT
-                        when (picked) {
-                            Shape.BANK -> vm.setAccountShape(a, TYPE_BANK, null)
-                            Shape.CREDIT -> vm.setAccountShape(a, TYPE_CARD, null)
-                            Shape.WALLET -> vm.setAccountShape(a, TYPE_FASTAG, null)
-                            Shape.DEBIT -> Unit   // waits for the parent below
+                    val d = draft
+                    if (d == null) {
+                        AccountFacts(a, merged)
+                        Spacer(Modifier.height(16.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { draft = AccountDraft.of(a) }) {
+                                Icon(Icons.Default.Edit, null, Modifier.size(17.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Edit")
+                            }
+                            OutlinedButton(
+                                onClick = { confirmDelete = true },
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = moneyColors.negative
+                                )
+                            ) {
+                                Icon(Icons.Default.DeleteOutline, null, Modifier.size(17.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Delete")
+                            }
                         }
-                    }
-
-                    if (shape == Shape.CREDIT) {
-                        Spacer(Modifier.height(12.dp))
-                        OutlinedTextField(
-                            limit, { limit = it },
-                            label = { Text("Credit limit") },
-                            prefix = { Text("₹") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            singleLine = true, modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "With the limit set, the app reads what you owe straight from the bank SMS.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    if (shape == Shape.DEBIT) {
-                        Spacer(Modifier.height(12.dp))
-                        FieldLabel("Which account does it spend from?")
-                        val parents = ui.allAccounts.filter {
-                            it.id != a.id && it.type == TYPE_BANK && it.linkedTo == null
+                    } else {
+                        AccountEditor(d, parents) { draft = it }
+                        Spacer(Modifier.height(16.dp))
+                        val problem = d.problem(parents.isNotEmpty())
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                enabled = problem == null,
+                                onClick = {
+                                    vm.saveAccount(
+                                        a, d.name, d.type, d.linkedTo, d.creditLimit, d.hidden
+                                    )
+                                    draft = null
+                                }
+                            ) {
+                                Icon(Icons.Default.Check, null, Modifier.size(17.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Save")
+                            }
+                            OutlinedButton(onClick = { draft = null }) { Text("Cancel") }
                         }
-                        if (parents.isEmpty()) {
+                        if (problem != null) {
+                            Spacer(Modifier.height(8.dp))
                             Text(
-                                "You have no other bank account to link it to yet. " +
-                                        "Add the bank account first, then come back.",
+                                problem,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = moneyColors.caution
                             )
-                        } else {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(parents, key = { it.id }) { o ->
-                                    FilterChip(
-                                        a.linkedTo == o.id && shapeOf(a) == Shape.DEBIT,
-                                        {
-                                            vm.setAccountShape(a, TYPE_BANK, o.id)
-                                            wantDebit = false
-                                        },
-                                        { Text(o.name) })
-                                }
-                            }
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                "Its spending is counted against that account, and it stops " +
-                                        "showing as an account of its own.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(6.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(a.hidden, { vm.setHidden(a, it) })
-                        Text(
-                            "Hide this account. It is not mine.",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = {
-                            vm.rename(a, name)
-                            if (a.type == TYPE_CARD)
-                                vm.setLimit(a, limit.replace(",", "").toDoubleOrNull())
-                        }) { Text("Save") }
-                        OutlinedButton(
-                            onClick = { confirmDelete = true },
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = moneyColors.negative
-                            )
-                        ) {
-                            Icon(Icons.Default.DeleteOutline, null, Modifier.size(17.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Delete")
                         }
                     }
                 }
@@ -1253,12 +1692,100 @@ fun SetupRow(a: Account, vm: Vm, ui: UiState) {
     }
 }
 
+/** The account as it is stored. Read only, and what Save puts back. */
+@Composable
+private fun AccountFacts(a: Account, parentName: String?) {
+    val shape = shapeOf(a)
+    InfoLine("Name", a.name)
+    InfoLine("What it is", shapeLabel(shape))
+    InfoLine("Bank", a.bank)
+    InfoLine("Ends with", a.last4)
+    if (shape == Shape.DEBIT) InfoLine("Spends from", parentName ?: "Not set")
+    if (shape == Shape.CREDIT) {
+        InfoLine("Credit limit", a.creditLimit?.let { money(it) } ?: "Not set")
+    }
+    InfoLine("Hidden", if (a.hidden) "Yes" else "No")
+}
+
+/** The same account while it is being changed. Nothing here touches the database. */
+@Composable
+private fun AccountEditor(
+    d: AccountDraft,
+    parents: List<Account>,
+    onChange: (AccountDraft) -> Unit
+) {
+    OutlinedTextField(
+        d.name, { onChange(d.copy(name = it)) },
+        label = { Text("Name") },
+        singleLine = true, modifier = Modifier.fillMaxWidth()
+    )
+    Spacer(Modifier.height(12.dp))
+    FieldLabel("What is this?")
+    ShapePicker(d.shape) { onChange(d.copy(shape = it)) }
+
+    if (d.shape == Shape.CREDIT) {
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            d.limit, { onChange(d.copy(limit = it)) },
+            label = { Text("Credit limit") },
+            prefix = { Text("₹") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            singleLine = true, modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "With the limit set, the app reads what you owe straight from the bank SMS.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+
+    if (d.shape == Shape.DEBIT) {
+        Spacer(Modifier.height(12.dp))
+        FieldLabel("Which account does it spend from?")
+        if (parents.isEmpty()) {
+            Text(
+                "You have no other bank account to link it to yet. " +
+                        "Add the bank account first, then come back.",
+                style = MaterialTheme.typography.bodySmall,
+                color = moneyColors.caution
+            )
+        } else {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(parents, key = { it.id }) { o ->
+                    FilterChip(
+                        d.parent == o.id,
+                        { onChange(d.copy(parent = o.id)) },
+                        { Text(o.name) }
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Its spending is counted against that account, and it stops " +
+                        "showing as an account of its own.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+
+    Spacer(Modifier.height(6.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(d.hidden, { onChange(d.copy(hidden = it)) })
+        Text("Hide this account. It is not mine.", style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/**
+ * One bank's balance enquiry code. Read only until Edit is tapped, for the same
+ * reason as [SetupRow]: a code that looks typed in but was never saved is worse
+ * than one that plainly cannot be typed at all.
+ */
 @Composable
 fun CommandRow(c: BankCommand, vm: Vm) {
-    var to by remember(c.bank) { mutableStateOf(c.smsTo) }
-    var body by remember(c.bank) { mutableStateOf(c.smsBody) }
-    var call by remember(c.bank) { mutableStateOf(c.callNumber) }
     var open by remember { mutableStateOf(false) }
+    var draft by remember(c.bank) { mutableStateOf<CommandDraft?>(null) }
 
     Surface(
         Modifier.fillMaxWidth(),
@@ -1273,34 +1800,68 @@ fun CommandRow(c: BankCommand, vm: Vm) {
             ) { open = !open }
             AnimatedVisibility(open) {
                 Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
-                    OutlinedTextField(
-                        body, { body = it },
-                        label = { Text("Message to send") },
-                        singleLine = true, modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(
-                        to, { to = it },
-                        label = { Text("Send to number") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        singleLine = true, modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(
-                        call, { call = it },
-                        label = { Text("Missed call number") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        singleLine = true, modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Button(onClick = {
-                        vm.saveCommand(
-                            c.copy(
-                                smsTo = to.trim(), smsBody = body.trim(),
-                                callNumber = call.trim()
-                            )
+                    val d = draft
+                    if (d == null) {
+                        InfoLine("Message to send", c.smsBody)
+                        InfoLine("Send to number", c.smsTo)
+                        InfoLine("Missed call number", c.callNumber)
+                        Spacer(Modifier.height(16.dp))
+                        Button(onClick = { draft = CommandDraft.of(c) }) {
+                            Icon(Icons.Default.Edit, null, Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Edit")
+                        }
+                    } else {
+                        OutlinedTextField(
+                            d.body, { draft = d.copy(body = it) },
+                            label = { Text("Message to send") },
+                            singleLine = true, modifier = Modifier.fillMaxWidth()
                         )
-                    }) { Text("Save") }
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            d.to, { draft = d.copy(to = it) },
+                            label = { Text("Send to number") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            singleLine = true, modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            d.call, { draft = d.copy(call = it) },
+                            label = { Text("Missed call number") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            singleLine = true, modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        val problem = d.problem
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                enabled = problem == null,
+                                onClick = {
+                                    vm.saveCommand(
+                                        c.copy(
+                                            smsTo = d.to.trim(),
+                                            smsBody = d.body.trim(),
+                                            callNumber = d.call.trim()
+                                        )
+                                    )
+                                    draft = null
+                                }
+                            ) {
+                                Icon(Icons.Default.Check, null, Modifier.size(17.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Save")
+                            }
+                            OutlinedButton(onClick = { draft = null }) { Text("Cancel") }
+                        }
+                        if (problem != null) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                problem,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = moneyColors.caution
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1344,30 +1905,6 @@ fun LogRow(l: RawLog) {
 }
 
 // ------------------------------------------------------------------ account shape
-
-/**
- * What an account is, from the user's point of view.
- *
- * The database stores this as two fields: a debit card is a bank account that has
- * a parent, which is what makes the balance engine fold its spending into the
- * account the money really leaves. Users do not think in two fields, so the UI
- * offers one choice of four and translates.
- */
-enum class Shape { BANK, CREDIT, DEBIT, WALLET }
-
-fun shapeOf(a: Account): Shape = when {
-    a.type == TYPE_CARD -> Shape.CREDIT
-    a.type == TYPE_FASTAG -> Shape.WALLET
-    a.linkedTo != null -> Shape.DEBIT
-    else -> Shape.BANK
-}
-
-fun shapeLabel(s: Shape): String = when (s) {
-    Shape.BANK -> "Bank account"
-    Shape.CREDIT -> "Credit card"
-    Shape.DEBIT -> "Debit card"
-    Shape.WALLET -> "Wallet"
-}
 
 @Composable
 fun ShapePicker(selected: Shape, onPick: (Shape) -> Unit) {

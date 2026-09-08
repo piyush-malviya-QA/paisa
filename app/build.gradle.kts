@@ -40,8 +40,8 @@ android {
         applicationId = "dev.piyush.paisa"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "2.3"
+        versionCode = 8
+        versionName = "2.5"
     }
     signingConfigs {
         if (canSignRelease) {

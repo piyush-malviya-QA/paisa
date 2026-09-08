@@ -1,0 +1,391 @@
+package dev.piyush.paisa.data
+
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Everything the home screen shows that is not a balance.
+ *
+ * It lives in the data layer next to Portfolio for the same reason: it is plain
+ * Kotlin with no Android in it, so every figure on the home screen can be tested
+ * without a device, and there is one answer to "what did I spend this month".
+ *
+ * There are no spending categories here, and none are wanted. The two axes are
+ * time and payee, both of which the stored messages already carry.
+ */
+
+/** One payee with what they took, or gave, over a period. */
+data class PayeeTotal(val payee: Payee, val total: Double, val count: Int, val lastTs: Long)
+
+/** The same payee in two months, so a rise or a fall can be shown. */
+data class Movement(val payee: Payee, val now: Double, val before: Double) {
+    val delta: Double get() = Balance.round2(now - before)
+}
+
+data class MonthPoint(val start: Long, val label: String, val spend: Double, val income: Double)
+
+data class DayPoint(val start: Long, val spend: Double)
+
+/** A payment that comes back every month: rent, an EMI, a subscription. */
+data class Repeat(
+    val payee: Payee,
+    val typical: Double,
+    val monthsSeen: Int,
+    val lastTs: Long,
+    val expectedDay: Int,
+    val seenThisMonth: Boolean
+)
+
+data class InsightData(
+    val hasData: Boolean = false,
+    val daysOfHistory: Int = 0,
+    val monthsWithData: Int = 0,
+    /** Card bill payments that were left out of spending. See [Insights.cardBillIds]. */
+    val internalTransfersExcluded: Int = 0,
+    /** Share of this month's spending that names a payee. Keeps the charts honest. */
+    val payeeCoverage: Double = 0.0,
+
+    val spendThisMonth: Double = 0.0,
+    val incomeThisMonth: Double = 0.0,
+    val spendSameDaysLastMonth: Double = 0.0,
+    val spendLastMonthFull: Double = 0.0,
+    val hasLastMonth: Boolean = false,
+
+    val daysThisMonth: Int = 30,
+    val dayOfMonth: Int = 1,
+    val cumulativeThis: List<Double> = emptyList(),
+    val cumulativeLast: List<Double> = emptyList(),
+    val months: List<MonthPoint> = emptyList(),
+    val days: List<DayPoint> = emptyList(),
+
+    val topPayees: List<PayeeTotal> = emptyList(),
+    val concentrationShare: Double = 0.0,
+    val movers: List<Movement> = emptyList(),
+    val newPayees: List<PayeeTotal> = emptyList(),
+    val repeats: List<Repeat> = emptyList(),
+    val missedRepeats: List<Repeat> = emptyList(),
+
+    val peopleTotal: Double = 0.0,
+    val merchantTotal: Double = 0.0,
+    val topSources: List<PayeeTotal> = emptyList(),
+
+    val biggest: Txn? = null,
+    val noSpendDays: Int = 0,
+    val projectedMonthEnd: Double? = null
+) {
+    companion object { val EMPTY = InsightData() }
+}
+
+object Insights {
+
+    /** Only this much history is scanned, so the rollup stays cheap. */
+    private const val WINDOW_MONTHS = 13
+
+    /** A card bill and the bank debit that paid it can be minutes or days apart. */
+    private const val BILL_WINDOW_MS = 3L * 24 * 60 * 60 * 1000
+
+    private const val DAY_MS = 24L * 60 * 60 * 1000
+
+    private val monthFmt = SimpleDateFormat("MMM", Locale.getDefault())
+
+    /** The app's one definition of money going out. */
+    fun isSpend(kind: String): Boolean = kind == "DEBIT" || kind == "CARD_SPEND"
+
+    /** Money arriving. A card payment or refund is an internal move, not income. */
+    fun isIncome(kind: String): Boolean = kind == "CREDIT"
+
+    // ------------------------------------------------------------ time helpers
+
+    private fun cal(ts: Long): Calendar =
+        Calendar.getInstance().apply { timeInMillis = ts }
+
+    fun startOfDay(ts: Long): Long = cal(ts).apply {
+        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
+    fun monthStart(ts: Long): Long = cal(startOfDay(ts))
+        .apply { set(Calendar.DAY_OF_MONTH, 1) }.timeInMillis
+
+    fun addMonths(monthStartTs: Long, n: Int): Long =
+        cal(monthStartTs).apply { add(Calendar.MONTH, n) }.timeInMillis
+
+    fun dayOfMonth(ts: Long): Int = cal(ts).get(Calendar.DAY_OF_MONTH)
+
+    fun daysInMonth(monthStartTs: Long): Int =
+        cal(monthStartTs).getActualMaximum(Calendar.DAY_OF_MONTH)
+
+    private fun monthLabel(monthStartTs: Long): String = monthFmt.format(Date(monthStartTs))
+
+    // ------------------------------------------------------- the card bill fix
+
+    /**
+     * Ids of bank debits that only settle a credit card bill.
+     *
+     * Paying a card bill produces two messages: a DEBIT from the bank and a
+     * CARD_PAYMENT on the card. The purchases the bill covers were already
+     * counted as CARD_SPEND, so adding the bank debit counts the same money a
+     * second time. Each card payment claims at most one bank debit of the same
+     * amount within three days, and that debit stops counting as spending.
+     *
+     * [txns] must be sorted by ts ascending.
+     */
+    fun cardBillIds(txns: List<Txn>, accounts: List<Account>): Set<Long> {
+        val cardIds = accounts.filter { it.type == TYPE_CARD }.map { it.id }.toSet()
+        if (cardIds.isEmpty()) return emptySet()
+
+        val payments = txns.filter {
+            it.kind == "CARD_PAYMENT" && it.amount != null && it.accountId in cardIds
+        }
+        if (payments.isEmpty()) return emptySet()
+
+        val debits = txns.filter {
+            it.kind == "DEBIT" && it.amount != null && it.accountId !in cardIds
+        }
+        if (debits.isEmpty()) return emptySet()
+
+        val claimed = HashSet<Long>()
+        for (p in payments) {
+            val amt = p.amount ?: continue
+            val match = debits
+                .filter {
+                    it.id !in claimed &&
+                            kotlin.math.abs((it.amount ?: 0.0) - amt) <= 1.0 &&
+                            kotlin.math.abs(it.ts - p.ts) <= BILL_WINDOW_MS
+                }
+                .minByOrNull { kotlin.math.abs(it.ts - p.ts) }
+            if (match != null) claimed.add(match.id)
+        }
+        return claimed
+    }
+
+    // ------------------------------------------------------------- the rollup
+
+    /**
+     * [txns] must be every non-excluded transaction, sorted by ts ascending, as
+     * PaisaDao.allAsc gives it. [cache] is held by the caller so a payee is only
+     * worked out once per row.
+     */
+    fun compute(
+        accounts: List<Account>,
+        txns: List<Txn>,
+        now: Long,
+        cache: PayeeCache
+    ): InsightData {
+        val thisMonth = monthStart(now)
+        val window = addMonths(thisMonth, -(WINDOW_MONTHS - 1))
+        val usable = txns.filter { !it.needsReview && it.amount != null && it.ts >= window }
+        if (usable.isEmpty()) return InsightData.EMPTY
+
+        val bills = cardBillIds(usable, accounts)
+        val spends = usable.filter { isSpend(it.kind) && it.id !in bills }
+        val incomes = usable.filter { isIncome(it.kind) }
+
+        val today = startOfDay(now)
+        val firstDay = startOfDay(usable.first().ts)
+        val daysOfHistory = ((today - firstDay) / DAY_MS).toInt() + 1
+        val monthsWithData = usable.map { monthStart(it.ts) }.distinct().size
+
+        val lastMonth = addMonths(thisMonth, -1)
+        val dom = dayOfMonth(now)
+        val daysThis = daysInMonth(thisMonth)
+
+        val spendThis = spends.filter { it.ts >= thisMonth }
+        val spendLast = spends.filter { it.ts in lastMonth until thisMonth }
+        val spendThisTotal = sum(spendThis)
+        val spendLastFull = sum(spendLast)
+        val spendLastSameDays = sum(spendLast.filter { dayOfMonth(it.ts) <= dom })
+        val incomeThisTotal = sum(incomes.filter { it.ts >= thisMonth })
+
+        // ------------------------------------------------------------- curves
+        val cumThis = runningByDay(spendThis, dom)
+        val cumLast = runningByDay(spendLast, daysInMonth(lastMonth))
+
+        val months = buildList {
+            var m = maxOf(monthStart(firstDay), addMonths(thisMonth, -5))
+            while (m <= thisMonth) {
+                val next = addMonths(m, 1)
+                add(
+                    MonthPoint(
+                        start = m,
+                        label = monthLabel(m),
+                        spend = sum(spends.filter { it.ts in m until next }),
+                        income = sum(incomes.filter { it.ts in m until next })
+                    )
+                )
+                m = next
+            }
+        }
+
+        val stripDays = minOf(30, maxOf(daysOfHistory, 1))
+        val byDay = spends.groupBy { startOfDay(it.ts) }
+        val days = (stripDays - 1 downTo 0).map { back ->
+            val d = today - back * DAY_MS
+            DayPoint(d, Balance.round2(sum(byDay[d].orEmpty())))
+        }
+
+        val noSpendFrom = maxOf(thisMonth, firstDay)
+        var noSpend = 0
+        var d = noSpendFrom
+        while (d <= today) {
+            if (byDay[d].orEmpty().isEmpty()) noSpend++
+            d += DAY_MS
+        }
+
+        val projected = if (dom >= 5 && spendThisTotal > 0)
+            Balance.round2(spendThisTotal / dom * daysThis) else null
+
+        // ------------------------------------------------------------- payees
+        val thisByPayee = totals(spendThis, cache)
+        val lastByPayee = totals(spendLast, cache)
+        val top = thisByPayee.sortedByDescending { it.total }
+        val named = top.sumOf { it.total }
+        val coverage = if (spendThisTotal > 0) named / spendThisTotal else 0.0
+        val concentration =
+            if (spendThisTotal > 0) top.take(5).sumOf { it.total } / spendThisTotal else 0.0
+
+        val lastMap = lastByPayee.associateBy { it.payee.key }
+        val thisMap = top.associateBy { it.payee.key }
+        val movers = (thisMap.keys + lastMap.keys).map { k ->
+            val p = thisMap[k]?.payee ?: lastMap.getValue(k).payee
+            Movement(p, thisMap[k]?.total ?: 0.0, lastMap[k]?.total ?: 0.0)
+        }.filter { kotlin.math.abs(it.delta) >= 1.0 }
+            .sortedByDescending { kotlin.math.abs(it.delta) }
+            .take(5)
+
+        val seenBefore = spends.filter { it.ts < thisMonth }
+            .mapNotNull { cache.of(it)?.key }.toHashSet()
+        val newPayees = top.filter { it.payee.key !in seenBefore }.take(4)
+
+        val people = top.filter { it.payee.kind == PayeeKind.PERSON }.sumOf { it.total }
+        val shops = top.filter { it.payee.kind == PayeeKind.MERCHANT }.sumOf { it.total }
+
+        val sources = totals(incomes.filter { it.ts >= thisMonth }, cache)
+            .sortedByDescending { it.total }.take(4)
+
+        val repeats = repeats(spends, cache, thisMonth)
+        val missed = repeats.filter { !it.seenThisMonth && it.expectedDay <= dom }
+
+        return InsightData(
+            hasData = true,
+            daysOfHistory = daysOfHistory,
+            monthsWithData = monthsWithData,
+            internalTransfersExcluded = bills.size,
+            payeeCoverage = coverage,
+            spendThisMonth = Balance.round2(spendThisTotal),
+            incomeThisMonth = Balance.round2(incomeThisTotal),
+            spendSameDaysLastMonth = Balance.round2(spendLastSameDays),
+            spendLastMonthFull = Balance.round2(spendLastFull),
+            hasLastMonth = spendLast.isNotEmpty(),
+            daysThisMonth = daysThis,
+            dayOfMonth = dom,
+            cumulativeThis = cumThis,
+            cumulativeLast = cumLast,
+            months = months,
+            days = days,
+            topPayees = top.take(5),
+            concentrationShare = concentration,
+            movers = movers,
+            newPayees = newPayees,
+            repeats = repeats,
+            missedRepeats = missed,
+            peopleTotal = Balance.round2(people),
+            merchantTotal = Balance.round2(shops),
+            topSources = sources,
+            biggest = spendThis.maxByOrNull { it.amount ?: 0.0 },
+            noSpendDays = noSpend,
+            projectedMonthEnd = projected
+        )
+    }
+
+    // ----------------------------------------------------------------- pieces
+
+    private fun sum(list: List<Txn>): Double = list.sumOf { it.amount ?: 0.0 }
+
+    /** Running spend for day 1 up to [upto], so two months can be drawn together. */
+    private fun runningByDay(list: List<Txn>, upto: Int): List<Double> {
+        if (upto <= 0) return emptyList()
+        val perDay = DoubleArray(upto)
+        for (t in list) {
+            val i = dayOfMonth(t.ts) - 1
+            if (i in 0 until upto) perDay[i] += t.amount ?: 0.0
+        }
+        var run = 0.0
+        return perDay.map { run += it; Balance.round2(run) }
+    }
+
+    private fun totals(list: List<Txn>, cache: PayeeCache): List<PayeeTotal> {
+        val acc = HashMap<String, MutableList<Txn>>()
+        val name = HashMap<String, Payee>()
+        for (t in list) {
+            val p = cache.of(t) ?: continue
+            acc.getOrPut(p.key) { mutableListOf() }.add(t)
+            name[p.key] = p
+        }
+        return acc.map { (k, rows) ->
+            PayeeTotal(
+                payee = name.getValue(k),
+                total = Balance.round2(sum(rows)),
+                count = rows.size,
+                lastTs = rows.maxOf { it.ts }
+            )
+        }
+    }
+
+    /**
+     * Finds payments that come back every month, with no category to help.
+     *
+     * A payee qualifies when it appears in three or more different months, its
+     * amounts stay within 15% of their middle value, and the gaps between them
+     * sit near a month. That is enough to catch rent, an EMI and a subscription
+     * without ever asking what the money was for.
+     */
+    private fun repeats(spends: List<Txn>, cache: PayeeCache, thisMonth: Long): List<Repeat> {
+        val byPayee = HashMap<String, MutableList<Txn>>()
+        val name = HashMap<String, Payee>()
+        val from = addMonths(thisMonth, -5)
+        for (t in spends) {
+            if (t.ts < from) continue
+            val p = cache.of(t) ?: continue
+            byPayee.getOrPut(p.key) { mutableListOf() }.add(t)
+            name[p.key] = p
+        }
+
+        val out = mutableListOf<Repeat>()
+        for ((k, rowsRaw) in byPayee) {
+            val rows = rowsRaw.sortedBy { it.ts }
+            if (rows.size < 3) continue
+            if (rows.map { monthStart(it.ts) }.distinct().size < 3) continue
+
+            val amounts = rows.mapNotNull { it.amount }.sorted()
+            val mid = median(amounts)
+            if (mid <= 0.0) continue
+            if (amounts.any { kotlin.math.abs(it - mid) / mid > 0.15 }) continue
+
+            val gaps = rows.zipWithNext { a, b -> (b.ts - a.ts).toDouble() / DAY_MS }
+            val gap = median(gaps.sorted())
+            if (gap < 25 || gap > 35) continue
+
+            out.add(
+                Repeat(
+                    payee = name.getValue(k),
+                    typical = Balance.round2(mid),
+                    monthsSeen = rows.map { monthStart(it.ts) }.distinct().size,
+                    lastTs = rows.last().ts,
+                    expectedDay = median(rows.map { dayOfMonth(it.ts).toDouble() }.sorted()).toInt(),
+                    seenThisMonth = rows.any { it.ts >= thisMonth }
+                )
+            )
+        }
+        return out.sortedByDescending { it.typical }
+    }
+
+    /** [sorted] must already be in ascending order. */
+    private fun median(sorted: List<Double>): Double {
+        if (sorted.isEmpty()) return 0.0
+        val n = sorted.size
+        return if (n % 2 == 1) sorted[n / 2] else (sorted[n / 2 - 1] + sorted[n / 2]) / 2
+    }
+}
