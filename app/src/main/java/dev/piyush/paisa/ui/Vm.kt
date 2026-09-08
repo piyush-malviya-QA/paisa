@@ -8,7 +8,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -23,13 +22,18 @@ data class UiState(
     val txnCountThisMonth: Int = 0,
     val spentThisMonth: Double = 0.0,
     val reviewCount: Int = 0,
-    val allAccounts: List<Account> = emptyList()
+    val allAccounts: List<Account> = emptyList(),
+    val insights: InsightData = InsightData.EMPTY
 )
 
 class Vm(private val app: Application) : AndroidViewModel(app) {
 
     val dao = PaisaDb.get(app).dao()
     val repo = Repo(app, dao)
+
+    // A payee never changes once a message is stored, so it is worked out
+    // once and kept, rather than on every database change.
+    private val payeeCache = PayeeCache()
 
     private val _scanMsg = MutableStateFlow<String?>(null)
     val scanMsg: StateFlow<String?> = _scanMsg
@@ -55,21 +59,24 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun monthStart(): Long {
-        val c = Calendar.getInstance()
-        c.set(Calendar.DAY_OF_MONTH, 1); c.set(Calendar.HOUR_OF_DAY, 0)
-        c.set(Calendar.MINUTE, 0); c.set(Calendar.SECOND, 0); c.set(Calendar.MILLISECOND, 0)
-        return c.timeInMillis
-    }
-
     private fun build(accs: List<Account>, txns: List<Txn>, anchors: List<ManualAnchor>): UiState {
         // The account rollup is shared with the home screen widget, so there is
         // exactly one answer to "how much is in my bank accounts".
         val p = Portfolio.compute(accs, txns, anchors)
 
-        val ms = monthStart()
-        val monthTxns = txns.filter { !it.needsReview && it.ts >= ms && it.amount != null }
-        val spent = monthTxns.filter { it.kind == "DEBIT" || it.kind == "CARD_SPEND" }
+        val now = System.currentTimeMillis()
+        val ms = Insights.monthStart(now)
+        val real = txns.filter { !it.needsReview }
+
+        // Paying a credit card bill sends two messages: a DEBIT from the bank
+        // and a CARD_PAYMENT on the card. The purchases that bill settles were
+        // already counted as CARD_SPEND, so counting the bank debit as well
+        // counted the same money twice and overstated the month. Those debits
+        // only move money between the user's own accounts, so they are dropped.
+        val bills = Insights.cardBillIds(real, accs)
+        val monthTxns = real.filter { it.ts >= ms && it.amount != null }
+        val spent = monthTxns
+            .filter { Insights.isSpend(it.kind) && it.id !in bills }
             .sumOf { it.amount ?: 0.0 }
 
         return UiState(
@@ -81,7 +88,8 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
             txnCountThisMonth = monthTxns.count { it.kind != "CARD_STATEMENT" && it.kind != "BALANCE" },
             spentThisMonth = Balance.round2(spent),
             reviewCount = txns.count { it.needsReview },
-            allAccounts = accs
+            allAccounts = accs,
+            insights = Insights.compute(accs, txns, now, payeeCache)
         )
     }
 
