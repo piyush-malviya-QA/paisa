@@ -1490,14 +1490,32 @@ private fun ExpanderHeader(
     }
 }
 
+/**
+ * One account in Setup.
+ *
+ * Every box in this row used to be live. Some controls wrote to the database on
+ * a tap while others waited for Save, Save gave no sign that anything had
+ * happened, and there was nothing on screen to tell a typed edit apart from a
+ * saved one.
+ *
+ * The row is now read only until Edit is tapped. Edit takes a copy of the stored
+ * account, every control changes only that copy, and Save writes it in one go
+ * and puts the row back to read only. Cancel throws the copy away.
+ */
 @Composable
 fun SetupRow(a: Account, vm: Vm, ui: UiState) {
-    var name by remember(a.id) { mutableStateOf(a.name) }
-    var limit by remember(a.id) { mutableStateOf(a.creditLimit?.toString() ?: "") }
     var open by remember { mutableStateOf(false) }
-    var wantDebit by remember(a.id) { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+
+    // The edit in progress. Null means the row is read only. It is filled from
+    // the stored account at the moment Edit is tapped, so a change made anywhere
+    // else is never undone by a buffer left over from an earlier visit.
+    var draft by remember(a.id) { mutableStateOf<AccountDraft?>(null) }
+
     val merged = ui.allAccounts.firstOrNull { it.id == a.linkedTo }?.name
+    val parents = ui.allAccounts.filter {
+        it.id != a.id && it.type == TYPE_BANK && it.linkedTo == null
+    }
 
     Surface(
         Modifier.fillMaxWidth(),
@@ -1517,103 +1535,54 @@ fun SetupRow(a: Account, vm: Vm, ui: UiState) {
 
             AnimatedVisibility(open) {
                 Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
-                    OutlinedTextField(
-                        name, { name = it },
-                        label = { Text("Name") },
-                        singleLine = true, modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    FieldLabel("What is this?")
-                    // Tapping "Debit card" cannot commit until a parent is chosen:
-                    // a debit card IS its parent link, and picking one for the user
-                    // would silently move their money to the wrong account.
-                    val shape = if (wantDebit) Shape.DEBIT else shapeOf(a)
-                    ShapePicker(shape) { picked ->
-                        wantDebit = picked == Shape.DEBIT
-                        when (picked) {
-                            Shape.BANK -> vm.setAccountShape(a, TYPE_BANK, null)
-                            Shape.CREDIT -> vm.setAccountShape(a, TYPE_CARD, null)
-                            Shape.WALLET -> vm.setAccountShape(a, TYPE_FASTAG, null)
-                            Shape.DEBIT -> Unit   // waits for the parent below
+                    val d = draft
+                    if (d == null) {
+                        AccountFacts(a, merged)
+                        Spacer(Modifier.height(16.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { draft = AccountDraft.of(a) }) {
+                                Icon(Icons.Default.Edit, null, Modifier.size(17.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Edit")
+                            }
+                            OutlinedButton(
+                                onClick = { confirmDelete = true },
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = moneyColors.negative
+                                )
+                            ) {
+                                Icon(Icons.Default.DeleteOutline, null, Modifier.size(17.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Delete")
+                            }
                         }
-                    }
-
-                    if (shape == Shape.CREDIT) {
-                        Spacer(Modifier.height(12.dp))
-                        OutlinedTextField(
-                            limit, { limit = it },
-                            label = { Text("Credit limit") },
-                            prefix = { Text("₹") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            singleLine = true, modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "With the limit set, the app reads what you owe straight from the bank SMS.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    if (shape == Shape.DEBIT) {
-                        Spacer(Modifier.height(12.dp))
-                        FieldLabel("Which account does it spend from?")
-                        val parents = ui.allAccounts.filter {
-                            it.id != a.id && it.type == TYPE_BANK && it.linkedTo == null
+                    } else {
+                        AccountEditor(d, parents) { draft = it }
+                        Spacer(Modifier.height(16.dp))
+                        val problem = d.problem(parents.isNotEmpty())
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                enabled = problem == null,
+                                onClick = {
+                                    vm.saveAccount(
+                                        a, d.name, d.type, d.linkedTo, d.creditLimit, d.hidden
+                                    )
+                                    draft = null
+                                }
+                            ) {
+                                Icon(Icons.Default.Check, null, Modifier.size(17.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Save")
+                            }
+                            OutlinedButton(onClick = { draft = null }) { Text("Cancel") }
                         }
-                        if (parents.isEmpty()) {
+                        if (problem != null) {
+                            Spacer(Modifier.height(8.dp))
                             Text(
-                                "You have no other bank account to link it to yet. " +
-                                        "Add the bank account first, then come back.",
+                                problem,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = moneyColors.caution
                             )
-                        } else {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(parents, key = { it.id }) { o ->
-                                    FilterChip(
-                                        a.linkedTo == o.id && shapeOf(a) == Shape.DEBIT,
-                                        {
-                                            vm.setAccountShape(a, TYPE_BANK, o.id)
-                                            wantDebit = false
-                                        },
-                                        { Text(o.name) })
-                                }
-                            }
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                "Its spending is counted against that account, and it stops " +
-                                        "showing as an account of its own.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(6.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(a.hidden, { vm.setHidden(a, it) })
-                        Text(
-                            "Hide this account. It is not mine.",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = {
-                            vm.rename(a, name)
-                            if (a.type == TYPE_CARD)
-                                vm.setLimit(a, limit.replace(",", "").toDoubleOrNull())
-                        }) { Text("Save") }
-                        OutlinedButton(
-                            onClick = { confirmDelete = true },
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = moneyColors.negative
-                            )
-                        ) {
-                            Icon(Icons.Default.DeleteOutline, null, Modifier.size(17.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Delete")
                         }
                     }
                 }
@@ -1667,12 +1636,100 @@ fun SetupRow(a: Account, vm: Vm, ui: UiState) {
     }
 }
 
+/** The account as it is stored. Read only, and what Save puts back. */
+@Composable
+private fun AccountFacts(a: Account, parentName: String?) {
+    val shape = shapeOf(a)
+    InfoLine("Name", a.name)
+    InfoLine("What it is", shapeLabel(shape))
+    InfoLine("Bank", a.bank)
+    InfoLine("Ends with", a.last4)
+    if (shape == Shape.DEBIT) InfoLine("Spends from", parentName ?: "Not set")
+    if (shape == Shape.CREDIT) {
+        InfoLine("Credit limit", a.creditLimit?.let { money(it) } ?: "Not set")
+    }
+    InfoLine("Hidden", if (a.hidden) "Yes" else "No")
+}
+
+/** The same account while it is being changed. Nothing here touches the database. */
+@Composable
+private fun AccountEditor(
+    d: AccountDraft,
+    parents: List<Account>,
+    onChange: (AccountDraft) -> Unit
+) {
+    OutlinedTextField(
+        d.name, { onChange(d.copy(name = it)) },
+        label = { Text("Name") },
+        singleLine = true, modifier = Modifier.fillMaxWidth()
+    )
+    Spacer(Modifier.height(12.dp))
+    FieldLabel("What is this?")
+    ShapePicker(d.shape) { onChange(d.copy(shape = it)) }
+
+    if (d.shape == Shape.CREDIT) {
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            d.limit, { onChange(d.copy(limit = it)) },
+            label = { Text("Credit limit") },
+            prefix = { Text("₹") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            singleLine = true, modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "With the limit set, the app reads what you owe straight from the bank SMS.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+
+    if (d.shape == Shape.DEBIT) {
+        Spacer(Modifier.height(12.dp))
+        FieldLabel("Which account does it spend from?")
+        if (parents.isEmpty()) {
+            Text(
+                "You have no other bank account to link it to yet. " +
+                        "Add the bank account first, then come back.",
+                style = MaterialTheme.typography.bodySmall,
+                color = moneyColors.caution
+            )
+        } else {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(parents, key = { it.id }) { o ->
+                    FilterChip(
+                        d.parent == o.id,
+                        { onChange(d.copy(parent = o.id)) },
+                        { Text(o.name) }
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Its spending is counted against that account, and it stops " +
+                        "showing as an account of its own.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+
+    Spacer(Modifier.height(6.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(d.hidden, { onChange(d.copy(hidden = it)) })
+        Text("Hide this account. It is not mine.", style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/**
+ * One bank's balance enquiry code. Read only until Edit is tapped, for the same
+ * reason as [SetupRow]: a code that looks typed in but was never saved is worse
+ * than one that plainly cannot be typed at all.
+ */
 @Composable
 fun CommandRow(c: BankCommand, vm: Vm) {
-    var to by remember(c.bank) { mutableStateOf(c.smsTo) }
-    var body by remember(c.bank) { mutableStateOf(c.smsBody) }
-    var call by remember(c.bank) { mutableStateOf(c.callNumber) }
     var open by remember { mutableStateOf(false) }
+    var draft by remember(c.bank) { mutableStateOf<CommandDraft?>(null) }
 
     Surface(
         Modifier.fillMaxWidth(),
@@ -1687,34 +1744,68 @@ fun CommandRow(c: BankCommand, vm: Vm) {
             ) { open = !open }
             AnimatedVisibility(open) {
                 Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
-                    OutlinedTextField(
-                        body, { body = it },
-                        label = { Text("Message to send") },
-                        singleLine = true, modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(
-                        to, { to = it },
-                        label = { Text("Send to number") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        singleLine = true, modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(
-                        call, { call = it },
-                        label = { Text("Missed call number") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        singleLine = true, modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Button(onClick = {
-                        vm.saveCommand(
-                            c.copy(
-                                smsTo = to.trim(), smsBody = body.trim(),
-                                callNumber = call.trim()
-                            )
+                    val d = draft
+                    if (d == null) {
+                        InfoLine("Message to send", c.smsBody)
+                        InfoLine("Send to number", c.smsTo)
+                        InfoLine("Missed call number", c.callNumber)
+                        Spacer(Modifier.height(16.dp))
+                        Button(onClick = { draft = CommandDraft.of(c) }) {
+                            Icon(Icons.Default.Edit, null, Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Edit")
+                        }
+                    } else {
+                        OutlinedTextField(
+                            d.body, { draft = d.copy(body = it) },
+                            label = { Text("Message to send") },
+                            singleLine = true, modifier = Modifier.fillMaxWidth()
                         )
-                    }) { Text("Save") }
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            d.to, { draft = d.copy(to = it) },
+                            label = { Text("Send to number") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            singleLine = true, modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            d.call, { draft = d.copy(call = it) },
+                            label = { Text("Missed call number") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            singleLine = true, modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        val problem = d.problem
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                enabled = problem == null,
+                                onClick = {
+                                    vm.saveCommand(
+                                        c.copy(
+                                            smsTo = d.to.trim(),
+                                            smsBody = d.body.trim(),
+                                            callNumber = d.call.trim()
+                                        )
+                                    )
+                                    draft = null
+                                }
+                            ) {
+                                Icon(Icons.Default.Check, null, Modifier.size(17.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Save")
+                            }
+                            OutlinedButton(onClick = { draft = null }) { Text("Cancel") }
+                        }
+                        if (problem != null) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                problem,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = moneyColors.caution
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1758,30 +1849,6 @@ fun LogRow(l: RawLog) {
 }
 
 // ------------------------------------------------------------------ account shape
-
-/**
- * What an account is, from the user's point of view.
- *
- * The database stores this as two fields: a debit card is a bank account that has
- * a parent, which is what makes the balance engine fold its spending into the
- * account the money really leaves. Users do not think in two fields, so the UI
- * offers one choice of four and translates.
- */
-enum class Shape { BANK, CREDIT, DEBIT, WALLET }
-
-fun shapeOf(a: Account): Shape = when {
-    a.type == TYPE_CARD -> Shape.CREDIT
-    a.type == TYPE_FASTAG -> Shape.WALLET
-    a.linkedTo != null -> Shape.DEBIT
-    else -> Shape.BANK
-}
-
-fun shapeLabel(s: Shape): String = when (s) {
-    Shape.BANK -> "Bank account"
-    Shape.CREDIT -> "Credit card"
-    Shape.DEBIT -> "Debit card"
-    Shape.WALLET -> "Wallet"
-}
 
 @Composable
 fun ShapePicker(selected: Shape, onPick: (Shape) -> Unit) {

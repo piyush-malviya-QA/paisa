@@ -544,3 +544,54 @@ the reference number that used to split a payee in two, a time of day never bein
 mistaken for a payee, payee recovery from real UCO, VPA and mandate message shapes,
 the card bill not being counted twice, the pace-matched comparison, repeat detection
 hitting and missing, and empty input producing an empty result. 89 tests pass.
+
+## 2026-09-08 - version 2.4, Setup edits wait for Save
+
+Every box in a Setup row was live. The name and the credit limit were editable the
+moment the row opened, the shape chips, the parent chips and the hide checkbox wrote
+straight to the database on a tap, and Save gave no sign that anything had happened.
+Nothing on screen told a typed edit apart from a saved one.
+
+### Read only until Edit
+
+A Setup row now shows what is stored, as plain labelled lines, with an **Edit**
+button. Edit takes a copy of the account. Every control changes only that copy.
+**Save** writes the copy and puts the row back to read only. **Cancel** throws the
+copy away. The balance enquiry codes work the same way.
+
+Save now also says "Saved <name>." in the snackbar, so there is an answer to "did
+that go in".
+
+Save is disabled, with the reason shown, when the name is blank, when a debit card
+has no account to spend from, or when the credit limit is not a number. The old
+screen let a debit card chip commit nothing and still look saved.
+
+### A bug fixed: half of an edit used to vanish
+
+`rename`, `setLimit`, `setHidden` and `setAccountShape` were four separate functions,
+and the Save button called several of them one after another. Each one copied the
+same `Account` row it was handed and wrote the **whole row** back, on its own
+coroutine. Whichever write landed last erased the others.
+
+So renaming a credit card and changing its limit in one go kept only one of the two,
+and which one was a race. That is very likely what "the save button does nothing"
+looked like.
+
+The four are replaced by one `Vm.saveAccount`, which applies every field in a single
+`updateAccount`. One write cannot lose half of itself. The transaction kind remap
+that a type change needs is still done first, unchanged. `setLink` and `setType` had
+no callers at all and are gone.
+
+### `ui/AccountShape.kt`
+
+`Shape`, `shapeOf`, `shapeLabel` and the new `AccountDraft` and `CommandDraft` moved
+out of `Screens.kt` into a file with no Compose in it. Turning a shape back into the
+two database fields is where a wrong answer moves somebody's money to the wrong
+account, so it is now plain Kotlin a unit test can reach.
+
+### Tests
+
+`SetupEditTest`, 15 tests: a draft opening on exactly what is stored, each shape
+mapping to its two database fields, the parent being dropped when a debit card
+becomes something else, the limit being dropped when a credit card does, a limit
+typed with commas still reading, and each thing that blocks Save. 104 tests pass.
