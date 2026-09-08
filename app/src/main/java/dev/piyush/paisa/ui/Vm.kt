@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.piyush.paisa.data.*
+import dev.piyush.paisa.widget.AccountsWidgetProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -13,6 +14,29 @@ import java.util.Date
 import java.util.Locale
 
 data class AccountRow(val account: Account, val snap: Snapshot)
+
+/**
+ * Folds each linked debit card's transactions into its bank account, then computes a
+ * snapshot per visible account. Shared by the app screens and the home screen widget,
+ * so both always agree on a balance.
+ */
+fun buildAccountRows(accs: List<Account>, txns: List<Txn>, anchors: List<ManualAnchor>): List<AccountRow> {
+    val effective = accs.associate { it.id to (it.linkedTo ?: it.id) }
+    val grouped = HashMap<String, MutableList<Txn>>()
+    for (t in txns) {
+        if (t.needsReview) continue
+        val id = t.accountId ?: continue
+        val eff = effective[id] ?: id
+        grouped.getOrPut(eff) { mutableListOf() }.add(t)
+    }
+    val lastAnchor = anchors.groupBy { it.accountId }
+        .mapValues { e -> e.value.maxByOrNull { it.ts } }
+
+    val visible = accs.filter { !it.hidden && it.linkedTo == null }
+    return visible.map { a ->
+        AccountRow(a, Balance.compute(a, grouped[a.id].orEmpty(), lastAnchor[a.id]))
+    }
+}
 
 data class UiState(
     val loading: Boolean = true,
@@ -57,22 +81,7 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
     }
 
     private fun build(accs: List<Account>, txns: List<Txn>, anchors: List<ManualAnchor>): UiState {
-        // A debit card folds into the bank account it belongs to.
-        val effective = accs.associate { it.id to (it.linkedTo ?: it.id) }
-        val grouped = HashMap<String, MutableList<Txn>>()
-        for (t in txns) {
-            if (t.needsReview) continue
-            val id = t.accountId ?: continue
-            val eff = effective[id] ?: id
-            grouped.getOrPut(eff) { mutableListOf() }.add(t)
-        }
-        val lastAnchor = anchors.groupBy { it.accountId }
-            .mapValues { e -> e.value.maxByOrNull { it.ts } }
-
-        val visible = accs.filter { !it.hidden && it.linkedTo == null }
-        val rows = visible.map { a ->
-            AccountRow(a, Balance.compute(a, grouped[a.id].orEmpty(), lastAnchor[a.id]))
-        }
+        val rows = buildAccountRows(accs, txns, anchors)
 
         val banks = rows.filter { it.account.type == TYPE_BANK }
         val cards = rows.filter { it.account.type == TYPE_CARD }
@@ -107,6 +116,7 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
             repo.seedAllCommands()
             _scanMsg.value = "Read ${r.read} messages. Found ${r.accounts} new accounts. " +
                     "Tracking starts now."
+            AccountsWidgetProvider.notifyDataChanged(app)
         } catch (e: Exception) {
             _scanMsg.value = "Could not read messages: ${e.message}"
         }
@@ -119,6 +129,7 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
     fun clearTransactions() = viewModelScope.launch(Dispatchers.IO) {
         dao.wipeTxns()
         _scanMsg.value = "All recorded transactions cleared."
+        AccountsWidgetProvider.notifyDataChanged(app)
     }
 
     // ---------------------------------------------------------------- balance enquiry
@@ -205,22 +216,28 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
 
     fun setHidden(a: Account, hidden: Boolean) = viewModelScope.launch(Dispatchers.IO) {
         dao.updateAccount(a.copy(hidden = hidden))
+        AccountsWidgetProvider.notifyDataChanged(app)
     }
 
     fun rename(a: Account, name: String) = viewModelScope.launch(Dispatchers.IO) {
         dao.updateAccount(a.copy(name = name.trim().ifBlank { a.name }))
+        AccountsWidgetProvider.notifyDataChanged(app)
     }
     fun setLimit(a: Account, limit: Double?) = viewModelScope.launch(Dispatchers.IO) {
         dao.updateAccount(a.copy(creditLimit = limit))
+        AccountsWidgetProvider.notifyDataChanged(app)
     }
     fun setLink(a: Account, target: String?) = viewModelScope.launch(Dispatchers.IO) {
         dao.updateAccount(a.copy(linkedTo = target))
+        AccountsWidgetProvider.notifyDataChanged(app)
     }
     fun setType(a: Account, type: String) = viewModelScope.launch(Dispatchers.IO) {
         dao.updateAccount(a.copy(type = type))
+        AccountsWidgetProvider.notifyDataChanged(app)
     }
     fun setBalance(a: Account, value: Double) = viewModelScope.launch(Dispatchers.IO) {
         dao.addAnchor(ManualAnchor(accountId = a.id, ts = System.currentTimeMillis(), balance = value))
+        AccountsWidgetProvider.notifyDataChanged(app)
     }
 
     fun resolve(t: Txn, accountId: String, kind: String, amount: Double) =
@@ -233,10 +250,12 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
                 senderTag = t.sender, signature = signature(t.body),
                 kind = kind, accountId = accountId
             ))
+            AccountsWidgetProvider.notifyDataChanged(app)
         }
 
     fun ignore(t: Txn) = viewModelScope.launch(Dispatchers.IO) {
         dao.updateTxn(t.copy(excluded = true, needsReview = false))
+        AccountsWidgetProvider.notifyDataChanged(app)
     }
 
     private fun signature(body: String): String =

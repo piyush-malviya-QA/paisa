@@ -6,6 +6,7 @@ import android.content.Intent
 import android.provider.Telephony
 import dev.piyush.paisa.data.PaisaDb
 import dev.piyush.paisa.data.Repo
+import dev.piyush.paisa.widget.AccountsWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -27,7 +28,9 @@ class SmsReceiver : BroadcastReceiver() {
         val app = context.applicationContext
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                Repo(app, PaisaDb.get(app).dao()).ingest(sender, ts, body)
+                if (Repo(app, PaisaDb.get(app).dao()).ingest(sender, ts, body) != 0) {
+                    AccountsWidgetProvider.notifyDataChanged(app)
+                }
             } catch (e: Exception) {
                 // Never let a bad message kill the receiver.
             } finally {
