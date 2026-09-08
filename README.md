@@ -146,9 +146,10 @@ Then build:
 tools/release.sh
 ```
 
-That runs the tests, builds both outputs, and checks the signature. It stops if
-the signing details are missing, and it stops if the result carries the Android
-debug key.
+That runs the tests, builds both outputs, and checks the signature. It finds the
+Android SDK on its own, including where Android Studio puts it on a Mac. It
+stops early if the JDK is older than 17, if the signing details are missing, or
+if the result carries the Android debug key.
 
 | Output | Path | Use |
 | --- | --- | --- |
