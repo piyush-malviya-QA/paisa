@@ -140,14 +140,27 @@ paisa.keyPassword=...
 A build machine can use the environment instead: `PAISA_STORE_FILE`,
 `PAISA_STORE_PASSWORD`, `PAISA_KEY_ALIAS`, `PAISA_KEY_PASSWORD`.
 
-Turn on **Play App Signing** at the first upload. Google then holds the signing
-key, and this upload key can be rotated if it ever leaks.
-
-Check what came out:
+Then build:
 
 ```bash
-apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk
+tools/release.sh
 ```
+
+That runs the tests, builds both outputs, and checks the signature. It stops if
+the signing details are missing, and it stops if the result carries the Android
+debug key.
+
+| Output | Path | Use |
+| --- | --- | --- |
+| Bundle | `app/build/outputs/bundle/release/app-release.aab` | Upload this to Play |
+| APK | `app/build/outputs/apk/release/app-release.apk` | Install directly on a phone |
+
+Play takes the **`.aab`**, not the APK. `./gradlew :app:bundleRelease` builds it
+on its own if you would rather not use the script.
+
+Turn on **Play App Signing** at the first upload. Google then holds the signing
+key, and this upload key can be rotated if it ever leaks. Losing the upload key
+means never updating the app on Play again, so back it up.
 
 ## Testing note
 
