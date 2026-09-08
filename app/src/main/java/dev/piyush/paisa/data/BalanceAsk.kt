@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.telephony.SmsManager
 import androidx.core.content.ContextCompat
+import dev.piyush.paisa.security.AppLock
 
 /** Sends a balance enquiry to a bank. Nothing here runs without a user tap. */
 object BalanceAsk {
@@ -55,6 +56,9 @@ object BalanceAsk {
         if (n.isEmpty()) return Result.Failed("No call number set for ${cmd.bank}")
         val action = if (canCall(ctx)) Intent.ACTION_CALL else Intent.ACTION_DIAL
         return try {
+            // The dialer takes over the screen, which would otherwise read as the
+            // user leaving and lock the app behind them.
+            AppLock.expectHandoff()
             ctx.startActivity(
                 Intent(action, Uri.parse("tel:$n")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )

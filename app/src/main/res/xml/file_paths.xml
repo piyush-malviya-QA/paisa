@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <cache-path name="cache" path="." />
+    <!--
+      Only the folder the diagnostics file is written to. This used to expose the
+      whole cache directory, which handed any app the user shared with a door to
+      every file the app had cached.
+    -->
+    <cache-path name="diagnostics" path="diagnostics/" />
 </paths>

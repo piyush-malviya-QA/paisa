@@ -1,7 +1,11 @@
 package dev.piyush.paisa.data
 
+import android.content.Context
 import androidx.room.*
+import dev.piyush.paisa.security.DbKey
+import dev.piyush.paisa.security.SecureStore
 import kotlinx.coroutines.flow.Flow
+import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
 const val TYPE_BANK = "BANK"
 const val TYPE_CARD = "CARD"
@@ -210,6 +214,8 @@ abstract class PaisaDb : RoomDatabase() {
     abstract fun dao(): PaisaDao
 
     companion object {
+        const val NAME = "paisa.db"
+
         @Volatile private var instance: PaisaDb? = null
 
         /**
@@ -222,9 +228,34 @@ abstract class PaisaDb : RoomDatabase() {
          */
         fun get(ctx: android.content.Context): PaisaDb =
             instance ?: synchronized(this) {
-                instance ?: Room.databaseBuilder(
-                    ctx.applicationContext, PaisaDb::class.java, "paisa.db"
-                ).fallbackToDestructiveMigration(true).build().also { instance = it }
+                instance ?: open(ctx.applicationContext).also { instance = it }
             }
+
+        /**
+         * Opens the database through SQLCipher.
+         *
+         * Every page on disk is encrypted with a passphrase this phone made for
+         * itself and keeps in the Android Keystore. The file holds raw bank
+         * messages, so a copy taken off the device has to stay unreadable.
+         */
+        private fun open(app: Context): PaisaDb {
+            DbCrypto.loadNative()
+            val passphrase = try {
+                DbKey.passphrase(app)
+            } catch (e: SecureStore.Unreadable) {
+                // The Keystore can no longer unwrap the passphrase, so the old
+                // file can never be opened again. Start clean rather than leave a
+                // dead app: the SMS inbox is the real source of truth, and the
+                // first-run rescan rebuilds accounts and transactions from it.
+                DbKey.forget(app)
+                DbCrypto.delete(app.getDatabasePath(NAME))
+                DbKey.passphrase(app)
+            }
+            DbCrypto.encryptIfPlaintext(app, NAME, passphrase)
+            return Room.databaseBuilder(app, PaisaDb::class.java, NAME)
+                .openHelperFactory(SupportOpenHelperFactory(passphrase.toByteArray(Charsets.UTF_8)))
+                .fallbackToDestructiveMigration(true)
+                .build()
+        }
     }
 }

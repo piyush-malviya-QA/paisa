@@ -1,0 +1,58 @@
+package dev.piyush.paisa
+
+import dev.piyush.paisa.security.LockPolicy
+import org.junit.Assert.*
+import org.junit.Test
+
+class LockPolicyTest {
+
+    private fun policy() = LockPolicy(handoffWindowMs = 5_000L, handoffReturnMs = 60_000L)
+
+    @Test
+    fun leavingTheAppLocksIt() {
+        val p = policy()
+        assertTrue("pressing home must lock", p.onBackground(1_000))
+    }
+
+    @Test
+    fun comingBackAfterAnOrdinaryDepartureAsksAgain() {
+        val p = policy()
+        p.onBackground(1_000)
+        assertTrue(p.onForeground(2_000))
+    }
+
+    /** The dialer for a missed call balance is the app's own doing, not the user leaving. */
+    @Test
+    fun anAnnouncedHandoffComesBackUnlocked() {
+        val p = policy()
+        p.expectHandoff(1_000)
+        assertFalse("the dialer is not the user leaving", p.onBackground(1_200))
+        assertFalse("and coming straight back is not either", p.onForeground(9_000))
+    }
+
+    @Test
+    fun aHandoffTheUserWandersAwayFromStillLocks() {
+        val p = policy()
+        p.expectHandoff(1_000)
+        assertFalse(p.onBackground(1_200))
+        assertTrue("gone for over a minute", p.onForeground(1_200 + 60_001))
+    }
+
+    /** A hand-off that never turned into one must not excuse a later departure. */
+    @Test
+    fun aStaleHandoffIsIgnored() {
+        val p = policy()
+        p.expectHandoff(1_000)
+        assertTrue(p.onBackground(1_000 + 5_001))
+    }
+
+    @Test
+    fun theExcuseIsSpentAfterOneReturn() {
+        val p = policy()
+        p.expectHandoff(1_000)
+        assertFalse(p.onBackground(1_200))
+        assertFalse(p.onForeground(2_000))
+        assertTrue("the next departure is a real one", p.onBackground(3_000))
+        assertTrue(p.onForeground(4_000))
+    }
+}
