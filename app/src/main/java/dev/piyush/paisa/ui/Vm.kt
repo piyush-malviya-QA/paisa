@@ -49,9 +49,12 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
 
     init {
         // Any change the app makes to accounts, balances or transactions lands in
-        // [ui]. Mirroring that into the widget keeps the two from disagreeing.
+        // [ui]. Mirroring that into both widgets keeps them from disagreeing.
         viewModelScope.launch {
-            ui.drop(1).collect { dev.piyush.paisa.widget.refreshBalanceWidget(app) }
+            ui.drop(1).collect {
+                dev.piyush.paisa.widget.refreshBalanceWidget(app)
+                dev.piyush.paisa.widget.AccountsWidgetProvider.notifyDataChanged(app)
+            }
         }
     }
 

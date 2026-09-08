@@ -2,4 +2,10 @@
     <string name="app_name">Paisa</string>
     <string name="widget_name">Balance</string>
     <string name="widget_description">Money across all your bank accounts</string>
+    <string name="widget_title">Accounts</string>
+    <string name="widget_net_worth">Net worth</string>
+    <string name="widget_refresh">Refresh</string>
+    <string name="widget_empty">No accounts yet. Open Paisa to set them up.</string>
+    <string name="widget_accounts_description">See every account and its balance on your home screen.</string>
+    <string name="widget_placeholder_amount">Rs 0.00</string>
 </resources>
