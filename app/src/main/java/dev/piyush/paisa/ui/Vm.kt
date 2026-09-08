@@ -4,7 +4,6 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.piyush.paisa.data.*
-import dev.piyush.paisa.widget.AccountsWidgetProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -12,31 +11,6 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-
-data class AccountRow(val account: Account, val snap: Snapshot)
-
-/**
- * Folds each linked debit card's transactions into its bank account, then computes a
- * snapshot per visible account. Shared by the app screens and the home screen widget,
- * so both always agree on a balance.
- */
-fun buildAccountRows(accs: List<Account>, txns: List<Txn>, anchors: List<ManualAnchor>): List<AccountRow> {
-    val effective = accs.associate { it.id to (it.linkedTo ?: it.id) }
-    val grouped = HashMap<String, MutableList<Txn>>()
-    for (t in txns) {
-        if (t.needsReview) continue
-        val id = t.accountId ?: continue
-        val eff = effective[id] ?: id
-        grouped.getOrPut(eff) { mutableListOf() }.add(t)
-    }
-    val lastAnchor = anchors.groupBy { it.accountId }
-        .mapValues { e -> e.value.maxByOrNull { it.ts } }
-
-    val visible = accs.filter { !it.hidden && it.linkedTo == null }
-    return visible.map { a ->
-        AccountRow(a, Balance.compute(a, grouped[a.id].orEmpty(), lastAnchor[a.id]))
-    }
-}
 
 data class UiState(
     val loading: Boolean = true,
@@ -73,6 +47,17 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
         }.flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.Eagerly, UiState())
 
+    init {
+        // Any change the app makes to accounts, balances or transactions lands in
+        // [ui]. Mirroring that into both widgets keeps them from disagreeing.
+        viewModelScope.launch {
+            ui.drop(1).collect {
+                dev.piyush.paisa.widget.refreshBalanceWidget(app)
+                dev.piyush.paisa.widget.AccountsWidgetProvider.notifyDataChanged(app)
+            }
+        }
+    }
+
     private fun monthStart(): Long {
         val c = Calendar.getInstance()
         c.set(Calendar.DAY_OF_MONTH, 1); c.set(Calendar.HOUR_OF_DAY, 0)
@@ -81,11 +66,9 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
     }
 
     private fun build(accs: List<Account>, txns: List<Txn>, anchors: List<ManualAnchor>): UiState {
-        val rows = buildAccountRows(accs, txns, anchors)
-
-        val banks = rows.filter { it.account.type == TYPE_BANK }
-        val cards = rows.filter { it.account.type == TYPE_CARD }
-        val wallets = rows.filter { it.account.type == TYPE_FASTAG }
+        // The account rollup is shared with the home screen widget, so there is
+        // exactly one answer to "how much is in my bank accounts".
+        val p = Portfolio.compute(accs, txns, anchors)
 
         val ms = monthStart()
         val monthTxns = txns.filter { !it.needsReview && it.ts >= ms && it.amount != null }
@@ -94,10 +77,10 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
 
         return UiState(
             loading = false,
-            banks = banks, cards = cards, wallets = wallets,
-            totalInBanks = banks.mapNotNull { it.snap.balance }.sum(),
-            anyBankUnknown = banks.any { it.snap.balance == null },
-            totalCardOutstanding = cards.mapNotNull { it.snap.balance }.sum(),
+            banks = p.banks, cards = p.cards, wallets = p.wallets,
+            totalInBanks = p.totalInBanks,
+            anyBankUnknown = p.anyBankUnknown,
+            totalCardOutstanding = p.totalCardOutstanding,
             txnCountThisMonth = monthTxns.count { it.kind != "CARD_STATEMENT" && it.kind != "BALANCE" },
             spentThisMonth = Balance.round2(spent),
             reviewCount = txns.count { it.needsReview },
@@ -116,7 +99,6 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
             repo.seedAllCommands()
             _scanMsg.value = "Read ${r.read} messages. Found ${r.accounts} new accounts. " +
                     "Tracking starts now."
-            AccountsWidgetProvider.notifyDataChanged(app)
         } catch (e: Exception) {
             _scanMsg.value = "Could not read messages: ${e.message}"
         }
@@ -129,7 +111,6 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
     fun clearTransactions() = viewModelScope.launch(Dispatchers.IO) {
         dao.wipeTxns()
         _scanMsg.value = "All recorded transactions cleared."
-        AccountsWidgetProvider.notifyDataChanged(app)
     }
 
     // ---------------------------------------------------------------- balance enquiry
@@ -216,28 +197,72 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
 
     fun setHidden(a: Account, hidden: Boolean) = viewModelScope.launch(Dispatchers.IO) {
         dao.updateAccount(a.copy(hidden = hidden))
-        AccountsWidgetProvider.notifyDataChanged(app)
     }
 
     fun rename(a: Account, name: String) = viewModelScope.launch(Dispatchers.IO) {
         dao.updateAccount(a.copy(name = name.trim().ifBlank { a.name }))
-        AccountsWidgetProvider.notifyDataChanged(app)
     }
     fun setLimit(a: Account, limit: Double?) = viewModelScope.launch(Dispatchers.IO) {
         dao.updateAccount(a.copy(creditLimit = limit))
-        AccountsWidgetProvider.notifyDataChanged(app)
     }
     fun setLink(a: Account, target: String?) = viewModelScope.launch(Dispatchers.IO) {
         dao.updateAccount(a.copy(linkedTo = target))
-        AccountsWidgetProvider.notifyDataChanged(app)
     }
     fun setType(a: Account, type: String) = viewModelScope.launch(Dispatchers.IO) {
         dao.updateAccount(a.copy(type = type))
-        AccountsWidgetProvider.notifyDataChanged(app)
+    }
+
+    /**
+     * Changes what an account is: a bank account, a credit card, a debit card of
+     * another account, or a wallet.
+     *
+     * A debit card is a bank account with a parent, which is how the balance
+     * engine folds its spending into the account the money really leaves. The
+     * stored transaction kinds have to move with the type, because CARD_SPEND and
+     * friends only count against a credit card and DEBIT/CREDIT only count against
+     * everything else. Without the remap the account keeps its history but stops
+     * counting it, and the balance goes quietly wrong.
+     */
+    fun setAccountShape(a: Account, type: String, linkedTo: String?) =
+        viewModelScope.launch(Dispatchers.IO) {
+            val wasCard = a.type == TYPE_CARD
+            val isCard = type == TYPE_CARD
+            if (wasCard && !isCard) {
+                dao.remapKind(a.id, "CARD_SPEND", "DEBIT")
+                dao.remapKind(a.id, "CARD_PAYMENT", "CREDIT")
+                dao.remapKind(a.id, "CARD_REFUND", "CREDIT")
+            } else if (!wasCard && isCard) {
+                dao.remapKind(a.id, "DEBIT", "CARD_SPEND")
+                dao.remapKind(a.id, "CREDIT", "CARD_PAYMENT")
+            }
+            dao.updateAccount(
+                a.copy(
+                    type = type,
+                    linkedTo = if (type == TYPE_BANK) linkedTo else null,
+                    creditLimit = if (isCard) a.creditLimit else null
+                )
+            )
+        }
+
+    /** Adds an account the user typed in rather than one found in a message. */
+    fun addAccount(
+        bank: String, last4: String, type: String,
+        name: String, creditLimit: Double?, linkedTo: String?
+    ) = viewModelScope.launch(Dispatchers.IO) {
+        val a = repo.addAccountManually(bank, last4, type, name, creditLimit, linkedTo)
+        _scanMsg.value = "Added ${a.name}."
+    }
+
+    /**
+     * Removes an account with everything recorded against it, and remembers the
+     * deletion so the next message from that bank does not bring it back.
+     */
+    fun deleteAccount(a: Account) = viewModelScope.launch(Dispatchers.IO) {
+        repo.deleteAccount(a)
+        _scanMsg.value = "Deleted ${a.name} and its recorded activity."
     }
     fun setBalance(a: Account, value: Double) = viewModelScope.launch(Dispatchers.IO) {
         dao.addAnchor(ManualAnchor(accountId = a.id, ts = System.currentTimeMillis(), balance = value))
-        AccountsWidgetProvider.notifyDataChanged(app)
     }
 
     fun resolve(t: Txn, accountId: String, kind: String, amount: Double) =
@@ -250,12 +275,10 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
                 senderTag = t.sender, signature = signature(t.body),
                 kind = kind, accountId = accountId
             ))
-            AccountsWidgetProvider.notifyDataChanged(app)
         }
 
     fun ignore(t: Txn) = viewModelScope.launch(Dispatchers.IO) {
         dao.updateTxn(t.copy(excluded = true, needsReview = false))
-        AccountsWidgetProvider.notifyDataChanged(app)
     }
 
     private fun signature(body: String): String =

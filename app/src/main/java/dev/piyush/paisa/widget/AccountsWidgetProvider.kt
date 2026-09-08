@@ -79,7 +79,7 @@ class AccountsWidgetProvider : AppWidgetProvider() {
         val views = RemoteViews(context.packageName, R.layout.widget_accounts)
 
         if (level == WidgetLevel.FULL) {
-            val netWorth = netWorthOf(loadWidgetRows(context))
+            val netWorth = netWorthOf(loadPortfolio(context))
             views.setViewVisibility(R.id.networth_row, View.VISIBLE)
             views.setTextViewText(R.id.networth_value, money(netWorth))
         } else {

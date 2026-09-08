@@ -5,9 +5,9 @@ import android.content.Intent
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
 import dev.piyush.paisa.R
+import dev.piyush.paisa.data.AccountRow
 import dev.piyush.paisa.data.BalStatus
 import dev.piyush.paisa.data.TYPE_CARD
-import dev.piyush.paisa.ui.AccountRow
 import dev.piyush.paisa.ui.money
 import kotlinx.coroutines.runBlocking
 import java.text.SimpleDateFormat
@@ -43,7 +43,7 @@ private class AccountsFactory(
     override fun onDestroy() { rows = emptyList() }
 
     override fun onDataSetChanged() {
-        rows = runBlocking { loadWidgetRows(context) }
+        rows = runBlocking { loadPortfolio(context).accountRows() }
     }
 
     override fun getCount() = rows.size

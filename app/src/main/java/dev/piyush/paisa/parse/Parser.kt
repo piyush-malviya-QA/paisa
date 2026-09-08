@@ -60,6 +60,9 @@ object Parser {
         "AXIS" to "AXIS",
     )
 
+    /** The banks this parser recognises, offered when adding an account by hand. */
+    val knownBanks: List<String> = bankTags.map { it.second }.distinct().sorted()
+
     fun bankOf(sender: String?): String? {
         val s = (sender ?: "").uppercase()
         for ((tag, b) in bankTags) if (s.contains(tag)) return b

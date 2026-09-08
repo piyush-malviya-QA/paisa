@@ -6,7 +6,6 @@ import android.content.Intent
 import android.provider.Telephony
 import dev.piyush.paisa.data.PaisaDb
 import dev.piyush.paisa.data.Repo
-import dev.piyush.paisa.widget.AccountsWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -28,9 +27,10 @@ class SmsReceiver : BroadcastReceiver() {
         val app = context.applicationContext
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                if (Repo(app, PaisaDb.get(app).dao()).ingest(sender, ts, body) != 0) {
-                    AccountsWidgetProvider.notifyDataChanged(app)
-                }
+                Repo(app, PaisaDb.get(app).dao()).ingest(sender, ts, body)
+                // The balance just moved. Redraw the home screen widgets.
+                dev.piyush.paisa.widget.refreshBalanceWidget(app)
+                dev.piyush.paisa.widget.AccountsWidgetProvider.notifyDataChanged(app)
             } catch (e: Exception) {
                 // Never let a bad message kill the receiver.
             } finally {

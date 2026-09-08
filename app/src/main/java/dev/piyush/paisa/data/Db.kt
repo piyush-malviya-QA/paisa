@@ -115,6 +115,11 @@ interface PaisaDao {
     @Update suspend fun updateAccount(a: Account)
     @Query("SELECT * FROM accounts WHERE id = :id")
     suspend fun account(id: String): Account?
+    @Query("DELETE FROM accounts WHERE id = :id")
+    suspend fun deleteAccount(id: String)
+    /** A debit card pointing at a deleted account would dangle. Cut it loose. */
+    @Query("UPDATE accounts SET linkedTo = NULL WHERE linkedTo = :id")
+    suspend fun clearLinksTo(id: String)
 
     // transactions
     @Insert(onConflict = OnConflictStrategy.IGNORE)
@@ -137,12 +142,21 @@ interface PaisaDao {
     @Query("SELECT MAX(ts) FROM txns")
     suspend fun latestTs(): Long?
     @Query("DELETE FROM txns") suspend fun wipeTxns()
+    @Query("DELETE FROM txns WHERE accountId = :acc") suspend fun deleteTxnsFor(acc: String)
+    /**
+     * The balance engine counts CARD_* kinds only for a credit card, and
+     * DEBIT/CREDIT only for everything else. Retyping an account therefore has to
+     * rewrite the kinds it already stored, or its money silently stops counting.
+     */
+    @Query("UPDATE txns SET kind = :to WHERE accountId = :acc AND kind = :from")
+    suspend fun remapKind(acc: String, from: String, to: String)
 
     // anchors
     @Insert suspend fun addAnchor(a: ManualAnchor)
     @Query("SELECT * FROM anchors WHERE accountId = :acc ORDER BY ts DESC LIMIT 1")
     suspend fun latestAnchor(acc: String): ManualAnchor?
     @Query("SELECT * FROM anchors") fun anchors(): Flow<List<ManualAnchor>>
+    @Query("DELETE FROM anchors WHERE accountId = :acc") suspend fun deleteAnchorsFor(acc: String)
 
     // raw message log
     @Insert suspend fun addLog(l: RawLog)
