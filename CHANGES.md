@@ -595,3 +595,84 @@ account, so it is now plain Kotlin a unit test can reach.
 mapping to its two database fields, the parent being dropped when a debit card
 becomes something else, the limit being dropped when a credit card does, a limit
 typed with commas still reading, and each thing that blocks Save. 104 tests pass.
+
+## 2026-09-08 - version 2.5, security hardening for the Play Store
+
+### What was built
+The app already kept everything on the phone. It did not protect what it kept.
+This build closes that gap: the database is encrypted, the app locks itself, the
+diagnostics file leaves redacted, and the release build is signed with a real key.
+
+### Files created
+
+| File | What it does |
+|---|---|
+| `security/SecureStore.kt` | Seals small values with an AES key that never leaves the Android Keystore. |
+| `security/DbKey.kt` | The 32 random bytes that unlock the database, kept in `SecureStore`. |
+| `data/DbCrypto.kt` | Converts an old plaintext `paisa.db` through SQLCipher's export, once. |
+| `security/PinHash.kt` | PBKDF2 with a random salt. The PIN itself is never stored. |
+| `security/AttemptLimiter.kt` | Doubling wait after wrong PINs. The count is kept on disk. |
+| `security/LockPolicy.kt` | Decides when to lock. Knows the app's own hand-offs from the user leaving. |
+| `security/AppLock.kt` | Holds the lock state and follows the process lifecycle. |
+| `ui/LockScreen.kt` | PIN setup, unlock with fingerprint or PIN, change PIN. |
+| `data/Redact.kt` | Digits become 9, accounts become labels, for the shared log. |
+| `proguard-rules.pro` | Keep rules for SQLCipher's JNI classes and the Room entities. |
+| `test/PinHashTest.kt` | 6 tests. |
+| `test/AttemptLimiterTest.kt` | 8 tests. |
+| `test/LockPolicyTest.kt` | 6 tests. |
+| `test/RedactTest.kt` | 8 tests. |
+
+### Files changed
+
+| File | Change |
+|---|---|
+| `data/Db.kt` | Opens through SQLCipher. Runs the one-time conversion first. |
+| `MainActivity.kt` | Now a `FragmentActivity`, sets `FLAG_SECURE`, wraps the app in `LockGate`. |
+| `ui/Vm.kt` | `shareLog` redacts, writes to `cache/diagnostics`, clears old files on start. |
+| `ui/Screens.kt` | Security section, and a dialog that says what the shared file contains. |
+| `data/BalanceAsk.kt` | Announces the dialer hand-off so a missed call does not force a re-unlock. |
+| `res/xml/file_paths.xml` | Was the whole cache directory. Now only `diagnostics/`. |
+| `build.gradle.kts` | R8 on, real signing config, SQLCipher and biometric dependencies. |
+| `README.md` | Security section, release signing steps, Play data safety answers. |
+
+### Design decisions and why
+
+**1. The Keystore key does not require the user to be present.**
+`setUserAuthenticationRequired(false)` looks like the weaker choice and is the only
+correct one here. `SmsReceiver` writes a transaction while the app is locked. A key
+that needed a fingerprint first would drop every message that arrived behind the
+lock screen, and the user would never know.
+
+**2. The app locks at once, with one named exception.**
+A grace period after leaving is exactly the window in which someone who picked up
+the phone reads the balances. So leaving locks immediately. Paisa's own hand-offs,
+the dialer for a missed call balance and the share sheet, are announced through
+`AppLock.expectHandoff()` first, and only those come back unlocked. A hand-off the
+user wanders away from still locks after a minute.
+
+**3. Redaction keeps the shape and drops the values.**
+The diagnostics file exists to debug the parser, and the parser only reads shape:
+where the amount sits, how the account is written, which words surround them. So
+every digit becomes a 9 and every account becomes a label. A redacted line still
+reproduces the bug. It no longer says whose money it was.
+
+**4. An unreadable key wipes rather than bricks.**
+If the Keystore can no longer unwrap the passphrase, the old database can never be
+opened again. The app deletes it and rescans the inbox, because the inbox is the
+real source of truth. The user loses review corrections, not their history.
+
+**5. No fallback to the debug key.**
+A missing signing config now yields an unsigned release. Every Android install
+shares the debug key, so a release signed with it is worse than no release.
+
+**6. SQLCipher is pinned to 4.13.0.**
+It is the newest release that still asks for `androidx.sqlite` 2.2.0, which resolves
+cleanly against what Room 2.7.1 brings. 4.14.0 and later force a newer
+`androidx.sqlite`, and 4.18.0 forces a Kotlin standard library ahead of this
+project's compiler.
+
+### Tests
+28 new tests on the parts that can run on the JVM: the PIN hash, the lockout, the
+lock policy and the redaction. All pass. The encryption itself, the biometric
+prompt and `FLAG_SECURE` need a device, and are listed as manual checks in the
+README.

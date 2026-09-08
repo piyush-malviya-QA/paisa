@@ -3,7 +3,7 @@ package dev.piyush.paisa
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,22 +22,35 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.piyush.paisa.security.AppLock
 import dev.piyush.paisa.ui.*
 
 private data class Tab(val label: String, val icon: ImageVector, val selected: ImageVector)
 
-class MainActivity : ComponentActivity() {
+/**
+ * A FragmentActivity rather than a ComponentActivity, because the system
+ * fingerprint prompt is a fragment and refuses to attach to anything else.
+ */
+class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+
+        // Keeps balances and bank messages out of screenshots, screen recordings
+        // and the thumbnail the task switcher shows to whoever holds the phone.
+        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+
+        AppLock.watchAppLifecycle()
+
         setContent {
             PaisaTheme {
                 Surface(
                     Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.surface
-                ) { App() }
+                ) { LockGate { App() } }
             }
         }
     }

@@ -36,6 +36,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import dev.piyush.paisa.data.*
 import dev.piyush.paisa.parse.Parser
+import dev.piyush.paisa.security.AppLock
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -1307,11 +1308,25 @@ fun SetupScreen(vm: Vm, ui: UiState, onScan: () -> Unit) {
     val cmds by vm.commands.collectAsState()
     val logs by vm.logs.collectAsState()
     var addOpen by remember { mutableStateOf(false) }
+    var shareOpen by remember { mutableStateOf(false) }
+    var changePinOpen by remember { mutableStateOf(false) }
+
+    if (changePinOpen) {
+        ChangePin(onFinished = { changePinOpen = false })
+        return
+    }
 
     if (addOpen) {
         AddAccountDialog(ui, onDismiss = { addOpen = false }) {
             vm.addAccount(bank, last4, type, name, creditLimit, linkedTo)
         }
+    }
+
+    if (shareOpen) {
+        ShareDiagnosticsDialog(
+            onDismiss = { shareOpen = false },
+            onConfirm = { shareOpen = false; vm.shareLog() }
+        )
     }
 
     LazyColumn(
@@ -1376,6 +1391,23 @@ fun SetupScreen(vm: Vm, ui: UiState, onScan: () -> Unit) {
         }
         items(cmds, key = { it.bank }) { c -> CommandRow(c, vm) }
 
+        item { SectionTitle("Security") }
+        item {
+            ActionCard(
+                icon = Icons.Default.Lock,
+                title = "App lock",
+                body = "Paisa asks for your fingerprint or your PIN each time it opens, " +
+                        "and again whenever you leave it. What it stores on the phone is " +
+                        "encrypted, so a copy of the file taken off this phone cannot be read.",
+                footnote = "Screenshots and screen recording are blocked while Paisa is open."
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { changePinOpen = true }) { Text("Change PIN") }
+                    OutlinedButton(onClick = { AppLock.lock() }) { Text("Lock now") }
+                }
+            }
+        }
+
         item { SectionTitle("Bank messages received") }
         item {
             ActionCard(
@@ -1385,7 +1417,7 @@ fun SetupScreen(vm: Vm, ui: UiState, onScan: () -> Unit) {
                         "with it. If something did not get counted, the reason is here."
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { vm.shareLog() }) { Text("Share diagnostics") }
+                    Button(onClick = { shareOpen = true }) { Text("Share diagnostics") }
                     OutlinedButton(onClick = { vm.clearLog() }) { Text("Clear log") }
                 }
             }
@@ -1411,6 +1443,30 @@ fun SetupScreen(vm: Vm, ui: UiState, onScan: () -> Unit) {
         items(ui.allAccounts, key = { it.id }) { a -> SetupRow(a, vm, ui) }
         item { Spacer(Modifier.height(72.dp)) }
     }
+}
+
+/**
+ * Sharing hands a file to another app, and from there the app cannot follow it.
+ * The user gets to see what is in that file before it goes.
+ */
+@Composable
+private fun ShareDiagnosticsDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Default.Share, null) },
+        title = { Text("Share the message log?") },
+        text = {
+            Text(
+                "The file holds the bank messages below, with every digit replaced by " +
+                        "a 9 and your accounts renamed. It shows why a message did not " +
+                        "parse. It does not show your balances, amounts or card numbers.\n\n" +
+                        "Send it only to someone you trust to fix the app.",
+                style = MaterialTheme.typography.bodyMedium
+            )
+        },
+        confirmButton = { Button(onClick = onConfirm) { Text("Share it") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 @Composable

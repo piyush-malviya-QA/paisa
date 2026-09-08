@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.piyush.paisa.data.*
+import dev.piyush.paisa.security.AppLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -59,6 +60,11 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
                 dev.piyush.paisa.widget.refreshBalanceWidget(app)
                 dev.piyush.paisa.widget.AccountsWidgetProvider.notifyDataChanged(app)
             }
+        }
+        // A diagnostics file has done its job the moment it is shared. Clearing
+        // the folder on every start stops old copies sitting in the cache.
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { diagnosticsDir().listFiles()?.forEach { it.delete() } }
         }
     }
 
@@ -166,16 +172,37 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
         _scanMsg.value = "Message log cleared."
     }
 
-    /** Writes the log to a file and opens the share sheet, so it can be sent for a fix. */
+    /** The one folder the FileProvider is allowed to hand out. */
+    private fun diagnosticsDir(): java.io.File =
+        java.io.File(app.cacheDir, "diagnostics").apply { mkdirs() }
+
+    /**
+     * Writes the log to a file and opens the share sheet, so it can be sent for
+     * a fix.
+     *
+     * The file goes out redacted. [Redact] swaps every digit for a 9 and renames
+     * the accounts, so the file still shows why a message did not parse without
+     * showing anyone the balances, the card numbers or the amounts.
+     */
     fun shareLog() = viewModelScope.launch(Dispatchers.IO) {
         try {
             val rows = dao.logsNow()
             val accs = dao.accountsNow()
             val cmds = dao.bankCommands().first()
+            val redact = Redact(accs.map { it.id })
             val sb = StringBuilder()
             sb.appendLine("Paisa diagnostics")
+            sb.appendLine("Digits are replaced with 9 and accounts are renamed on purpose.")
             sb.appendLine("accounts:")
-            accs.forEach { sb.appendLine("  ${it.id} type=${it.type} card=${it.fromCard} linked=${it.linkedTo} hidden=${it.hidden}") }
+            accs.forEach {
+                val linked = it.linkedTo?.let { id -> redact.label(id) } ?: "none"
+                sb.appendLine(
+                    "  ${redact.label(it.id)} type=${it.type} card=${it.fromCard} " +
+                            "linked=$linked hidden=${it.hidden}"
+                )
+            }
+            // Bank shortcodes and missed call numbers are published by the banks
+            // themselves and ship with the app, so they say nothing about the user.
             sb.appendLine("codes:")
             cmds.forEach { sb.appendLine("  ${it.bank} sms='${it.smsBody}' to=${it.smsTo} call=${it.callNumber}") }
             sb.appendLine("messages (newest first):")
@@ -183,10 +210,10 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
             rows.forEach {
                 sb.appendLine("---")
                 sb.appendLine("${f.format(Date(it.ts))}  ${it.sender}")
-                sb.appendLine("OUTCOME: ${it.outcome}")
-                sb.appendLine(it.body)
+                sb.appendLine("OUTCOME: ${redact.clean(it.outcome)}")
+                sb.appendLine(redact.clean(it.body))
             }
-            val file = java.io.File(app.cacheDir, "paisa-diagnostics.txt")
+            val file = java.io.File(diagnosticsDir(), "paisa-diagnostics.txt")
             file.writeText(sb.toString())
             val uri = androidx.core.content.FileProvider.getUriForFile(
                 app, "${app.packageName}.files", file
@@ -197,6 +224,9 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
                 addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             }
+            // The share sheet covers the screen. Without this the app would read
+            // that as the user leaving and lock itself behind them.
+            AppLock.expectHandoff()
             app.startActivity(android.content.Intent.createChooser(i, "Share diagnostics")
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: Exception) {
