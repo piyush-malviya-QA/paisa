@@ -8,7 +8,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -23,13 +22,18 @@ data class UiState(
     val txnCountThisMonth: Int = 0,
     val spentThisMonth: Double = 0.0,
     val reviewCount: Int = 0,
-    val allAccounts: List<Account> = emptyList()
+    val allAccounts: List<Account> = emptyList(),
+    val insights: InsightData = InsightData.EMPTY
 )
 
 class Vm(private val app: Application) : AndroidViewModel(app) {
 
     val dao = PaisaDb.get(app).dao()
     val repo = Repo(app, dao)
+
+    // A payee never changes once a message is stored, so it is worked out
+    // once and kept, rather than on every database change.
+    private val payeeCache = PayeeCache()
 
     private val _scanMsg = MutableStateFlow<String?>(null)
     val scanMsg: StateFlow<String?> = _scanMsg
@@ -58,21 +62,24 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun monthStart(): Long {
-        val c = Calendar.getInstance()
-        c.set(Calendar.DAY_OF_MONTH, 1); c.set(Calendar.HOUR_OF_DAY, 0)
-        c.set(Calendar.MINUTE, 0); c.set(Calendar.SECOND, 0); c.set(Calendar.MILLISECOND, 0)
-        return c.timeInMillis
-    }
-
     private fun build(accs: List<Account>, txns: List<Txn>, anchors: List<ManualAnchor>): UiState {
         // The account rollup is shared with the home screen widget, so there is
         // exactly one answer to "how much is in my bank accounts".
         val p = Portfolio.compute(accs, txns, anchors)
 
-        val ms = monthStart()
-        val monthTxns = txns.filter { !it.needsReview && it.ts >= ms && it.amount != null }
-        val spent = monthTxns.filter { it.kind == "DEBIT" || it.kind == "CARD_SPEND" }
+        val now = System.currentTimeMillis()
+        val ms = Insights.monthStart(now)
+        val real = txns.filter { !it.needsReview }
+
+        // Paying a credit card bill sends two messages: a DEBIT from the bank
+        // and a CARD_PAYMENT on the card. The purchases that bill settles were
+        // already counted as CARD_SPEND, so counting the bank debit as well
+        // counted the same money twice and overstated the month. Those debits
+        // only move money between the user's own accounts, so they are dropped.
+        val bills = Insights.cardBillIds(real, accs)
+        val monthTxns = real.filter { it.ts >= ms && it.amount != null }
+        val spent = monthTxns
+            .filter { Insights.isSpend(it.kind) && it.id !in bills }
             .sumOf { it.amount ?: 0.0 }
 
         return UiState(
@@ -84,7 +91,8 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
             txnCountThisMonth = monthTxns.count { it.kind != "CARD_STATEMENT" && it.kind != "BALANCE" },
             spentThisMonth = Balance.round2(spent),
             reviewCount = txns.count { it.needsReview },
-            allAccounts = accs
+            allAccounts = accs,
+            insights = Insights.compute(accs, txns, now, payeeCache)
         )
     }
 
@@ -144,6 +152,7 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
 
     fun saveCommand(c: BankCommand) = viewModelScope.launch(Dispatchers.IO) {
         dao.updateCommand(c)
+        _scanMsg.value = "Saved the balance code for ${c.bank}."
     }
 
     /** Puts the shipped codes back, after I update them. */
@@ -195,54 +204,51 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun setHidden(a: Account, hidden: Boolean) = viewModelScope.launch(Dispatchers.IO) {
-        dao.updateAccount(a.copy(hidden = hidden))
-    }
-
-    fun rename(a: Account, name: String) = viewModelScope.launch(Dispatchers.IO) {
-        dao.updateAccount(a.copy(name = name.trim().ifBlank { a.name }))
-    }
-    fun setLimit(a: Account, limit: Double?) = viewModelScope.launch(Dispatchers.IO) {
-        dao.updateAccount(a.copy(creditLimit = limit))
-    }
-    fun setLink(a: Account, target: String?) = viewModelScope.launch(Dispatchers.IO) {
-        dao.updateAccount(a.copy(linkedTo = target))
-    }
-    fun setType(a: Account, type: String) = viewModelScope.launch(Dispatchers.IO) {
-        dao.updateAccount(a.copy(type = type))
-    }
-
     /**
-     * Changes what an account is: a bank account, a credit card, a debit card of
-     * another account, or a wallet.
+     * Writes every edit made to one account in Setup, as a single row write.
+     *
+     * Each field used to have a function of its own, and the screen called
+     * several of them one after another. Every one copied the same Account it
+     * was handed and wrote the whole row back, so whichever landed last erased
+     * the others: renaming a credit card and changing its limit together kept
+     * only one of the two changes, and the other silently vanished. One write
+     * cannot lose half of itself.
      *
      * A debit card is a bank account with a parent, which is how the balance
      * engine folds its spending into the account the money really leaves. The
-     * stored transaction kinds have to move with the type, because CARD_SPEND and
-     * friends only count against a credit card and DEBIT/CREDIT only count against
-     * everything else. Without the remap the account keeps its history but stops
-     * counting it, and the balance goes quietly wrong.
+     * stored transaction kinds have to move with the type, because CARD_SPEND
+     * and friends only count against a credit card and DEBIT/CREDIT only count
+     * against everything else. Without the remap the account keeps its history
+     * but stops counting it, and the balance goes quietly wrong.
      */
-    fun setAccountShape(a: Account, type: String, linkedTo: String?) =
-        viewModelScope.launch(Dispatchers.IO) {
-            val wasCard = a.type == TYPE_CARD
-            val isCard = type == TYPE_CARD
-            if (wasCard && !isCard) {
-                dao.remapKind(a.id, "CARD_SPEND", "DEBIT")
-                dao.remapKind(a.id, "CARD_PAYMENT", "CREDIT")
-                dao.remapKind(a.id, "CARD_REFUND", "CREDIT")
-            } else if (!wasCard && isCard) {
-                dao.remapKind(a.id, "DEBIT", "CARD_SPEND")
-                dao.remapKind(a.id, "CREDIT", "CARD_PAYMENT")
-            }
-            dao.updateAccount(
-                a.copy(
-                    type = type,
-                    linkedTo = if (type == TYPE_BANK) linkedTo else null,
-                    creditLimit = if (isCard) a.creditLimit else null
-                )
-            )
+    fun saveAccount(
+        a: Account,
+        name: String,
+        type: String,
+        linkedTo: String?,
+        creditLimit: Double?,
+        hidden: Boolean
+    ) = viewModelScope.launch(Dispatchers.IO) {
+        val wasCard = a.type == TYPE_CARD
+        val isCard = type == TYPE_CARD
+        if (wasCard && !isCard) {
+            dao.remapKind(a.id, "CARD_SPEND", "DEBIT")
+            dao.remapKind(a.id, "CARD_PAYMENT", "CREDIT")
+            dao.remapKind(a.id, "CARD_REFUND", "CREDIT")
+        } else if (!wasCard && isCard) {
+            dao.remapKind(a.id, "DEBIT", "CARD_SPEND")
+            dao.remapKind(a.id, "CREDIT", "CARD_PAYMENT")
         }
+        val saved = a.copy(
+            name = name.trim().ifBlank { a.name },
+            type = type,
+            linkedTo = if (type == TYPE_BANK) linkedTo else null,
+            creditLimit = if (isCard) creditLimit else null,
+            hidden = hidden
+        )
+        dao.updateAccount(saved)
+        _scanMsg.value = "Saved ${saved.name}."
+    }
 
     /** Adds an account the user typed in rather than one found in a message. */
     fun addAccount(

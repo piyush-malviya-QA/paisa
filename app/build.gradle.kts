@@ -13,8 +13,8 @@ android {
         applicationId = "dev.piyush.paisa"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "2.2"
+        versionCode = 7
+        versionName = "2.4"
     }
     buildTypes {
         release {

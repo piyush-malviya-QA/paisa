@@ -447,3 +447,151 @@ quietly wrong. Converting a card to a debit card maps `CARD_SPEND` to `DEBIT` an
 50 tests, all pass. The delete cascade itself is SQL in the DAO and this project has
 no instrumented test setup, so that part is covered only by the emulator run, not by
 a test. Worth adding if it grows.
+
+## 2026-09-08 - version 2.3, the home screen stops repeating the accounts tab
+
+Home rendered `AccountCard` over `ui.banks`, `ui.cards` and `ui.wallets`. So did the
+Accounts tab. Same cards, same lists, same state, roughly ninety percent the same
+screen. Home now answers what the Accounts tab cannot: where the money went, who
+received it, and whether this month is worse than the last one.
+
+The account and card list is gone from Home entirely. The Accounts tab still has it.
+
+### No spending categories
+
+Deliberately. Categorising food and travel needs a merchant dictionary that is wrong
+for a third of Indian merchants, and it needs the user to correct it forever. The two
+axes used instead are already in the stored messages: **time**, and **who was paid**.
+
+### `data/Payee.kt`, working out who was paid
+
+`Txn.party` was already there but is thin. Only 27 of the 48 parser rules have a
+`(?<party>)` group, so every UCO row, every SBI credit and every plain ICICI bank
+debit arrives with no payee. What is captured is raw: `SWIGGY`, `Swiggy Ltd` and
+`PAYTM*SWIGGY 8842119` are one shop written three ways.
+
+`Payees.canonical` strips the payment gateway prefix, the rail prefix and the
+reference number, drops company suffixes, and produces one stable key. A UPI handle
+or a bare phone number is marked a person; everything else a shop.
+
+`Payees.recover` reads a payee out of `Txn.body` when the parser captured none. The
+full message text is stored on every row, so this needed no inbox re-read, no new
+permission, and no schema change. **Nothing is written back to the database.** Room
+here runs `fallbackToDestructiveMigration(true)`, so adding a column would wipe the
+user's history. The payee is worked out at read time and held in a `PayeeCache`,
+because a payee never changes once a row is written.
+
+Coverage is shown on screen rather than hidden. If names only account for 70% of the
+month's spending, the card says so.
+
+### `data/Insights.kt`, everything else the home screen shows
+
+Plain Kotlin beside `Portfolio.kt`, for the same reason that file gives: no Android
+in it, so every figure on the home screen is testable without a device.
+
+It produces the payee totals, the risers and fallers against last month, the running
+spend curve for both months, the month bars, the daily strip, the people-and-shops
+split, who paid you, the month-end projection, the no-spend day count, and the repeat
+payment list.
+
+**Repeat payments are found without a category.** A payee qualifies when it appears in
+three or more different months, its amounts stay within 15% of their middle value, and
+the gaps between them sit near a month. That catches rent, an EMI and a subscription
+without ever asking what the money was for. A qualifying payee that has not appeared
+this month, past its usual day, is reported as missing.
+
+**The month is compared at matching pace.** Comparing eight days against a full month
+would say spending had halved every single month. This month day 1 to today is
+compared against last month day 1 to the same day.
+
+### A bug fixed: the card bill was counted twice
+
+`spentThisMonth` was `DEBIT` plus `CARD_SPEND`. Paying a credit card bill sends two
+messages, a `DEBIT` from the bank and a `CARD_PAYMENT` on the card, and the purchases
+that bill settles were already counted as `CARD_SPEND`. So every card bill payment was
+added to the month a second time. On a card-heavy month that roughly doubled the
+figure.
+
+`Insights.cardBillIds` gives each card payment at most one bank debit of the same
+amount within three days, and that debit stops counting as spending. `Vm.build` uses
+it too, so the "Spent this month" tile is now right as well. The home screen says how
+many rows it left out rather than removing them silently.
+
+### `ui/Charts.kt`
+
+Paisa ships no charting library and adding one for five shapes would cost more than it
+returns. The daily strip and the two-month curve are drawn straight onto a Compose
+`Canvas`; the month bars, the rank bars and the split bars are built from boxes,
+because those need real text beside them. Colours come from the caller so light and
+dark both work, every chart carries a spoken description because a `Canvas` is silent
+to a screen reader, and every chart survives empty input.
+
+### Nothing appears before it is true
+
+There is no inbox backfill. Paisa still records nothing older than its first scan, so
+on a fresh install there is no last month to compare against. Rather than draw a chart
+from two days of data, each section hides until it has enough, and a card at the
+bottom says what is still being collected and how long Paisa has been watching.
+
+Day one gives payees, in against out, people against shops, who paid you and the
+daily strip. Month two adds the comparison, the curve, the risers and fallers and the
+month bars. Month three adds repeat payments.
+
+### Tests
+
+`PayeeTest` (15) and `InsightsTest` (24). They cover the three spellings of one shop,
+the reference number that used to split a payee in two, a time of day never being
+mistaken for a payee, payee recovery from real UCO, VPA and mandate message shapes,
+the card bill not being counted twice, the pace-matched comparison, repeat detection
+hitting and missing, and empty input producing an empty result. 89 tests pass.
+
+## 2026-09-08 - version 2.4, Setup edits wait for Save
+
+Every box in a Setup row was live. The name and the credit limit were editable the
+moment the row opened, the shape chips, the parent chips and the hide checkbox wrote
+straight to the database on a tap, and Save gave no sign that anything had happened.
+Nothing on screen told a typed edit apart from a saved one.
+
+### Read only until Edit
+
+A Setup row now shows what is stored, as plain labelled lines, with an **Edit**
+button. Edit takes a copy of the account. Every control changes only that copy.
+**Save** writes the copy and puts the row back to read only. **Cancel** throws the
+copy away. The balance enquiry codes work the same way.
+
+Save now also says "Saved <name>." in the snackbar, so there is an answer to "did
+that go in".
+
+Save is disabled, with the reason shown, when the name is blank, when a debit card
+has no account to spend from, or when the credit limit is not a number. The old
+screen let a debit card chip commit nothing and still look saved.
+
+### A bug fixed: half of an edit used to vanish
+
+`rename`, `setLimit`, `setHidden` and `setAccountShape` were four separate functions,
+and the Save button called several of them one after another. Each one copied the
+same `Account` row it was handed and wrote the **whole row** back, on its own
+coroutine. Whichever write landed last erased the others.
+
+So renaming a credit card and changing its limit in one go kept only one of the two,
+and which one was a race. That is very likely what "the save button does nothing"
+looked like.
+
+The four are replaced by one `Vm.saveAccount`, which applies every field in a single
+`updateAccount`. One write cannot lose half of itself. The transaction kind remap
+that a type change needs is still done first, unchanged. `setLink` and `setType` had
+no callers at all and are gone.
+
+### `ui/AccountShape.kt`
+
+`Shape`, `shapeOf`, `shapeLabel` and the new `AccountDraft` and `CommandDraft` moved
+out of `Screens.kt` into a file with no Compose in it. Turning a shape back into the
+two database fields is where a wrong answer moves somebody's money to the wrong
+account, so it is now plain Kotlin a unit test can reach.
+
+### Tests
+
+`SetupEditTest`, 15 tests: a draft opening on exactly what is stored, each shape
+mapping to its two database fields, the parent being dropped when a debit card
+becomes something else, the limit being dropped when a credit card does, a limit
+typed with commas still reading, and each thing that blocks Save. 104 tests pass.
