@@ -23,6 +23,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import dev.piyush.paisa.security.AppLock
 import dev.piyush.paisa.security.PinHash
 import kotlinx.coroutines.Dispatchers
@@ -68,22 +70,62 @@ private fun UnlockScreen() {
     val activity = remember(ctx) { ctx.findFragmentActivity() }
     val canUseBiometric = remember(activity) { activity != null && biometricReady(ctx) }
 
+    var showPin by remember(canUseBiometric) { mutableStateOf(!canUseBiometric) }
     var pin by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
     var waitMs by remember { mutableStateOf(AppLock.waitBeforeNextTry(ctx)) }
-    // Asked once per lock. Without this the prompt would reappear the moment the
-    // user dismissed it to type the PIN.
-    var biometricAsked by remember { mutableStateOf(false) }
+    var promptActive by remember { mutableStateOf(false) }
 
-    LaunchedEffect(canUseBiometric, biometricAsked) {
-        if (!canUseBiometric || biometricAsked || activity == null) return@LaunchedEffect
-        biometricAsked = true
-        askBiometric(
-            activity = activity,
-            onSuccess = { AppLock.unlockByBiometric(ctx) },
-            onUnavailable = { message = it }
-        )
+    val triggerBiometric: () -> Unit = {
+        if (canUseBiometric && activity != null && !promptActive) {
+            promptActive = true
+            askBiometric(
+                activity = activity,
+                onSuccess = {
+                    promptActive = false
+                    AppLock.unlockByBiometric(ctx)
+                },
+                onUsePin = {
+                    promptActive = false
+                    showPin = true
+                    message = null
+                },
+                onUnavailable = { err ->
+                    promptActive = false
+                    if (err != null) message = err
+                }
+            )
+        }
+    }
+
+    // Every time the user opens the app or returns to foreground, prompt fingerprint by default
+    DisposableEffect(activity, canUseBiometric) {
+        val currentActivity = activity
+        if (currentActivity == null || !canUseBiometric) {
+            onDispose { }
+        } else {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    showPin = false
+                    message = null
+                    triggerBiometric()
+                }
+            }
+            currentActivity.lifecycle.addObserver(observer)
+            onDispose {
+                currentActivity.lifecycle.removeObserver(observer)
+            }
+        }
+    }
+
+    // Initial prompt if activity is already in resumed state
+    LaunchedEffect(canUseBiometric) {
+        if (canUseBiometric && activity != null &&
+            activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        ) {
+            triggerBiometric()
+        }
     }
 
     // Counts a lockout down on screen, so the wait does not look like a freeze.
@@ -125,46 +167,82 @@ private fun UnlockScreen() {
         }
     }
 
-    LockLayout(
-        icon = { LockBadge(Icons.Default.Lock) },
-        title = "Paisa is locked",
-        body = "Enter your PIN to see your accounts."
-    ) {
-        PinField(
-            value = pin,
-            onValueChange = { pin = it.filter { c -> c in '0'..'9' }.take(PinHash.MAX_LENGTH) },
-            label = "PIN",
-            enabled = !checking && waitMs <= 0,
-            onDone = submit
-        )
-        message?.let {
-            Spacer(Modifier.height(10.dp))
-            Text(
-                it,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                textAlign = TextAlign.Center
-            )
-        }
-        Spacer(Modifier.height(18.dp))
-        Button(
-            onClick = submit,
-            enabled = !checking && waitMs <= 0 && pin.length >= PinHash.MIN_LENGTH,
-            contentPadding = PaddingValues(horizontal = 26.dp, vertical = 14.dp)
-        ) { Text(if (checking) "Checking" else "Unlock") }
-
-        if (canUseBiometric && activity != null) {
-            Spacer(Modifier.height(8.dp))
-            TextButton(onClick = {
-                askBiometric(
-                    activity = activity,
-                    onSuccess = { AppLock.unlockByBiometric(ctx) },
-                    onUnavailable = { message = it }
+    if (!showPin && canUseBiometric) {
+        LockLayout(
+            icon = { LockBadge(Icons.Default.Fingerprint) },
+            title = "Unlock Paisa",
+            body = "Touch the fingerprint sensor to see your accounts."
+        ) {
+            message?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center
                 )
-            }) {
-                Icon(Icons.Default.Fingerprint, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Use fingerprint")
+                Spacer(Modifier.height(14.dp))
+            }
+
+            Button(
+                onClick = triggerBiometric,
+                contentPadding = PaddingValues(horizontal = 28.dp, vertical = 14.dp)
+            ) {
+                Icon(Icons.Default.Fingerprint, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Scan fingerprint")
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            OutlinedButton(
+                onClick = { showPin = true; message = null },
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp)
+            ) {
+                Icon(Icons.Default.Lock, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Use PIN instead")
+            }
+        }
+    } else {
+        LockLayout(
+            icon = { LockBadge(Icons.Default.Lock) },
+            title = "Paisa is locked",
+            body = "Enter your PIN to see your accounts."
+        ) {
+            PinField(
+                value = pin,
+                onValueChange = { pin = it.filter { c -> c in '0'..'9' }.take(PinHash.MAX_LENGTH) },
+                label = "PIN",
+                enabled = !checking && waitMs <= 0,
+                onDone = submit
+            )
+            message?.let {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center
+                )
+            }
+            Spacer(Modifier.height(18.dp))
+            Button(
+                onClick = submit,
+                enabled = !checking && waitMs <= 0 && pin.length >= PinHash.MIN_LENGTH,
+                contentPadding = PaddingValues(horizontal = 26.dp, vertical = 14.dp)
+            ) { Text(if (checking) "Checking" else "Unlock") }
+
+            if (canUseBiometric && activity != null) {
+                Spacer(Modifier.height(10.dp))
+                TextButton(onClick = {
+                    showPin = false
+                    message = null
+                    triggerBiometric()
+                }) {
+                    Icon(Icons.Default.Fingerprint, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Use fingerprint")
+                }
             }
         }
     }
@@ -394,7 +472,8 @@ private fun waitMessage(waitMs: Long): String {
  * face matching, is not a good enough gate for someone's bank balances. Phones
  * without a strong sensor simply use the PIN, which is no worse off.
  */
-private val BIOMETRIC_KINDS = BiometricManager.Authenticators.BIOMETRIC_STRONG
+private val BIOMETRIC_KINDS = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+        BiometricManager.Authenticators.BIOMETRIC_WEAK
 
 private fun biometricReady(ctx: Context): Boolean =
     BiometricManager.from(ctx).canAuthenticate(BIOMETRIC_KINDS) ==
@@ -407,6 +486,7 @@ private fun biometricReady(ctx: Context): Boolean =
 private fun askBiometric(
     activity: FragmentActivity,
     onSuccess: () -> Unit,
+    onUsePin: () -> Unit,
     onUnavailable: (String?) -> Unit
 ) {
     val prompt = BiometricPrompt(
@@ -418,10 +498,12 @@ private fun askBiometric(
             }
 
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                val silent = errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
-                        errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
-                        errorCode == BiometricPrompt.ERROR_CANCELED
-                onUnavailable(if (silent) null else errString.toString())
+                when (errorCode) {
+                    BiometricPrompt.ERROR_NEGATIVE_BUTTON -> onUsePin()
+                    BiometricPrompt.ERROR_USER_CANCELED,
+                    BiometricPrompt.ERROR_CANCELED -> onUnavailable(null)
+                    else -> onUnavailable(errString.toString())
+                }
             }
         }
     )

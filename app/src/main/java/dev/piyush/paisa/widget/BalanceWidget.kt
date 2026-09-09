@@ -69,7 +69,7 @@ private fun rupees(v: Double?): String {
     if (v == null) return "--"
     val neg = v < 0
     return (if (neg) "-₹" else "₹") +
-            String.format(Locale.ENGLISH, "%,.0f", kotlin.math.abs(v))
+            String.format(Locale.ENGLISH, "%,.2f", kotlin.math.abs(v))
 }
 
 /**
