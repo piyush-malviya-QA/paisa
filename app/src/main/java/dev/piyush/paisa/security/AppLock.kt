@@ -1,6 +1,8 @@
 package dev.piyush.paisa.security
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -21,11 +23,20 @@ object AppLock {
     private const val PIN_RECORD = "pin_record"
     private const val ATTEMPTS = "pin_attempts"
 
+    private const val LOCK_PREFS = "paisa_lock"
+    private const val KEY_RELOCK_GRACE = "relockGraceMs"
+
+    /** The re-lock delays offered in Setup. Immediate is the default. */
+    val RELOCK_GRACE_CHOICES = listOf(0L, 10_000L, 30_000L)
+
     private val _locked = MutableStateFlow(true)
     val locked: StateFlow<Boolean> = _locked
 
     private val policy = LockPolicy()
     private var watching = false
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val relockRunnable = Runnable { lock() }
 
     /** What came of one PIN entry. */
     sealed class Attempt {
@@ -44,14 +55,41 @@ object AppLock {
         watching = true
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
+                mainHandler.removeCallbacks(relockRunnable)
                 if (policy.onForeground(now())) lock()
             }
 
             override fun onStop(owner: LifecycleOwner) {
-                if (policy.onBackground(now())) lock()
+                if (policy.onBackground(now())) {
+                    lock()
+                } else {
+                    // A grace period or an announced hand-off: lock anyway if the
+                    // app is still in the background when it runs out.
+                    policy.pendingRelockAt()?.let { at ->
+                        mainHandler.postDelayed(relockRunnable, (at - now()).coerceAtLeast(0L))
+                    }
+                }
             }
         })
     }
+
+    /**
+     * How long the app may sit in the background before it locks. Set by the
+     * user in Setup; zero means lock the moment it leaves the screen.
+     */
+    fun relockGraceMs(ctx: Context): Long {
+        val stored = lockPrefs(ctx).getLong(KEY_RELOCK_GRACE, 0L)
+        policy.relockGraceMs = stored
+        return stored
+    }
+
+    fun setRelockGrace(ctx: Context, ms: Long) {
+        lockPrefs(ctx).edit().putLong(KEY_RELOCK_GRACE, ms).apply()
+        policy.relockGraceMs = ms
+    }
+
+    private fun lockPrefs(ctx: Context) =
+        ctx.applicationContext.getSharedPreferences(LOCK_PREFS, Context.MODE_PRIVATE)
 
     fun lock() {
         _locked.value = true

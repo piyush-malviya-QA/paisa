@@ -47,6 +47,27 @@ class LockPolicyTest {
     }
 
     @Test
+    fun withAGracePeriodAQuickTripBackStaysUnlocked() {
+        val p = policy().apply { relockGraceMs = 10_000L }
+        assertFalse("a short absence within the grace does not lock", p.onBackground(1_000))
+        assertFalse(p.onForeground(1_000 + 9_999))
+    }
+
+    @Test
+    fun withAGracePeriodALongAbsenceLocks() {
+        val p = policy().apply { relockGraceMs = 10_000L }
+        assertFalse(p.onBackground(1_000))
+        assertTrue(p.onForeground(1_000 + 10_001))
+    }
+
+    @Test
+    fun aGraceOfZeroLocksImmediately() {
+        val p = policy().apply { relockGraceMs = 0L }
+        assertTrue(p.onBackground(1_000))
+        assertNull(p.pendingRelockAt())
+    }
+
+    @Test
     fun theExcuseIsSpentAfterOneReturn() {
         val p = policy()
         p.expectHandoff(1_000)

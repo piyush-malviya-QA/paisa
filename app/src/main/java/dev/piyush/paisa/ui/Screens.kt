@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -34,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import dev.piyush.paisa.BalancePermRequest
 import dev.piyush.paisa.data.*
 import dev.piyush.paisa.parse.Parser
 import dev.piyush.paisa.security.AppLock
@@ -889,7 +891,7 @@ private fun UnlocksCard(line: String) {
 // ------------------------------------------------------------------ 2. Accounts
 
 @Composable
-fun AccountsScreen(vm: Vm, ui: UiState) {
+fun AccountsScreen(vm: Vm, ui: UiState, balancePerms: BalancePermRequest) {
     if (ui.allAccounts.isEmpty()) {
         EmptyState(
             Icons.Default.AccountBalance,
@@ -905,22 +907,22 @@ fun AccountsScreen(vm: Vm, ui: UiState) {
     ) {
         if (ui.banks.isNotEmpty()) {
             item { SectionTitle("Bank accounts", money(ui.totalInBanks)) }
-            items(ui.banks, key = { it.account.id }) { AccountCard(it, vm) }
+            items(ui.banks, key = { it.account.id }) { AccountCard(it, vm, balancePerms) }
         }
         if (ui.cards.isNotEmpty()) {
             item { SectionTitle("Credit cards", money(ui.totalCardOutstanding)) }
-            items(ui.cards, key = { it.account.id }) { AccountCard(it, vm) }
+            items(ui.cards, key = { it.account.id }) { AccountCard(it, vm, balancePerms) }
         }
         if (ui.wallets.isNotEmpty()) {
             item { SectionTitle("Wallets") }
-            items(ui.wallets, key = { it.account.id }) { AccountCard(it, vm) }
+            items(ui.wallets, key = { it.account.id }) { AccountCard(it, vm, balancePerms) }
         }
         item { Spacer(Modifier.height(72.dp)) }
     }
 }
 
 @Composable
-fun AccountCard(row: AccountRow, vm: Vm) {
+fun AccountCard(row: AccountRow, vm: Vm, balancePerms: BalancePermRequest) {
     val a = row.account
     val s = row.snap
     val m = moneyColors
@@ -985,7 +987,9 @@ fun AccountCard(row: AccountRow, vm: Vm) {
                     )
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { vm.askBalance(a, byCall = true) }) { Text("Ask bank") }
+                        Button(onClick = {
+                            balancePerms(true) { vm.askBalance(a, byCall = true) }
+                        }) { Text("Ask bank") }
                         OutlinedButton(onClick = { askBalance = true }) { Text("Type it") }
                     }
                 }
@@ -1047,12 +1051,16 @@ fun AccountCard(row: AccountRow, vm: Vm) {
                     )
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { vm.askBalance(a, byCall = true) }) {
+                        Button(onClick = {
+                            balancePerms(true) { vm.askBalance(a, byCall = true) }
+                        }) {
                             Icon(Icons.Default.Call, null, Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Missed call")
                         }
-                        OutlinedButton(onClick = { vm.askBalance(a, byCall = false) }) { Text("SMS") }
+                        OutlinedButton(onClick = {
+                            balancePerms(false) { vm.askBalance(a, byCall = false) }
+                        }) { Text("SMS") }
                         OutlinedButton(onClick = { askBalance = true }) { Text("Type it") }
                     }
                     Spacer(Modifier.height(6.dp))
@@ -1361,7 +1369,7 @@ private fun FieldLabel(t: String) {
 // ------------------------------------------------------------------ 5. Setup
 
 @Composable
-fun SetupScreen(vm: Vm, ui: UiState, onScan: () -> Unit) {
+fun SetupScreen(vm: Vm, ui: UiState, balancePerms: BalancePermRequest, onScan: () -> Unit) {
     val scanning by vm.scanning.collectAsState()
     val cmds by vm.commands.collectAsState()
     val logs by vm.logs.collectAsState()
@@ -1471,10 +1479,14 @@ fun SetupScreen(vm: Vm, ui: UiState, onScan: () -> Unit) {
                         "SMS banking works only if you registered for it at an ATM or in net banking."
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { vm.askAllBalances(byCall = true) }) {
+                    Button(onClick = {
+                        balancePerms(true) { vm.askAllBalances(byCall = true) }
+                    }) {
                         Text("Missed call, free")
                     }
-                    OutlinedButton(onClick = { vm.askAllBalances(byCall = false) }) { Text("By SMS") }
+                    OutlinedButton(onClick = {
+                        balancePerms(false) { vm.askAllBalances(byCall = false) }
+                    }) { Text("By SMS") }
                 }
             }
         }
@@ -1495,6 +1507,7 @@ fun SetupScreen(vm: Vm, ui: UiState, onScan: () -> Unit) {
                 }
             }
         }
+        item { RelockGraceChooser() }
 
         item { SectionTitle("Balance enquiry codes") }
         item {
@@ -1552,6 +1565,50 @@ private fun ShareDiagnosticsDialog(onDismiss: () -> Unit, onConfirm: () -> Unit)
         confirmButton = { Button(onClick = onConfirm) { Text("Share it") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
+}
+
+/**
+ * How long Paisa may sit in the background before it locks again. Immediate is
+ * the safe default; the other choices trade a short exposure window for not
+ * re-authenticating every time the user flips to another app and back.
+ */
+@Composable
+private fun RelockGraceChooser() {
+    val ctx = LocalContext.current
+    var chosen by remember { mutableStateOf(AppLock.relockGraceMs(ctx)) }
+
+    fun label(ms: Long): String = when (ms) {
+        0L -> "Immediately"
+        else -> "After ${ms / 1000}s"
+    }
+
+    Surface(
+        Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Text("Lock when I leave the app", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "A delay means flipping to another app and straight back does not ask " +
+                        "for your PIN again. It is also a short window in which someone " +
+                        "holding the phone could reopen Paisa without it.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppLock.RELOCK_GRACE_CHOICES.forEach { ms ->
+                    FilterChip(
+                        selected = chosen == ms,
+                        onClick = { chosen = ms; AppLock.setRelockGrace(ctx, ms) },
+                        label = { Text(label(ms)) }
+                    )
+                }
+            }
+        }
+    }
 }
 
 /** A yes/no gate in front of an action that throws data away for good. */
