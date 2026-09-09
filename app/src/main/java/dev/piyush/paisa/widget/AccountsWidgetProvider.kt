@@ -12,7 +12,6 @@ import android.view.View
 import android.widget.RemoteViews
 import dev.piyush.paisa.MainActivity
 import dev.piyush.paisa.R
-import dev.piyush.paisa.ui.money
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -79,9 +78,10 @@ class AccountsWidgetProvider : AppWidgetProvider() {
         val views = RemoteViews(context.packageName, R.layout.widget_accounts)
 
         if (level == WidgetLevel.FULL) {
-            val netWorth = netWorthOf(loadPortfolio(context))
+            // Masked like every other figure on the widget. No portfolio read
+            // here just to blank it out.
             views.setViewVisibility(R.id.networth_row, View.VISIBLE)
-            views.setTextViewText(R.id.networth_value, money(netWorth))
+            views.setTextViewText(R.id.networth_value, WIDGET_MASK)
         } else {
             views.setViewVisibility(R.id.networth_row, View.GONE)
         }

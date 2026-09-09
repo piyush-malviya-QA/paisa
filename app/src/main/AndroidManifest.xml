@@ -61,12 +61,19 @@
             </intent-filter>
         </receiver>
 
+        <!--
+          exported for the system's APPWIDGET_UPDATE broadcast only. The app's own
+          "data changed" refresh (ACTION_REFRESH) is sent as an explicit intent to
+          this component, which is delivered without an intent-filter entry, so it
+          is deliberately not listed here: a filtered custom action with no
+          permission let any installed app spam refreshes and force the database
+          open again and again.
+        -->
         <receiver
             android:name=".widget.AccountsWidgetProvider"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="dev.piyush.paisa.widget.ACTION_REFRESH" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"

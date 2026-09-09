@@ -44,6 +44,9 @@ class MainActivity : FragmentActivity() {
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
 
         AppLock.watchAppLifecycle()
+        // Seed the lock policy with the user's re-lock delay before the first
+        // trip to the background.
+        AppLock.relockGraceMs(applicationContext)
 
         setContent {
             PaisaTheme {
@@ -72,18 +75,23 @@ fun App() {
     ) { res -> granted = res[Manifest.permission.READ_SMS] == true }
 
     if (!granted) {
+        // Only the two permissions the app needs to do its job: read the inbox
+        // once, then catch each new message. SEND_SMS and CALL_PHONE are for the
+        // optional "ask the bank for a balance" action and are requested the
+        // first time the user taps it, not up front.
         PermissionGate {
             launcher.launch(
                 arrayOf(
                     Manifest.permission.READ_SMS,
-                    Manifest.permission.RECEIVE_SMS,
-                    Manifest.permission.SEND_SMS,
-                    Manifest.permission.CALL_PHONE
+                    Manifest.permission.RECEIVE_SMS
                 )
             )
         }
         return
     }
+
+    // Requested lazily, when the user first asks a bank for a balance.
+    val balancePerms = rememberBalancePermissionRequest()
 
     val ui by vm.ui.collectAsState()
     val msg by vm.scanMsg.collectAsState()
@@ -150,10 +158,10 @@ fun App() {
         Box(Modifier.padding(pad)) {
             when (tab) {
                 0 -> HomeScreen(ui) { tab = 3 }
-                1 -> AccountsScreen(vm, ui)
+                1 -> AccountsScreen(vm, ui, balancePerms)
                 2 -> TxnScreen(vm, ui)
                 3 -> ReviewScreen(vm, ui)
-                else -> SetupScreen(vm, ui) { vm.discover() }
+                else -> SetupScreen(vm, ui, balancePerms) { vm.discover() }
             }
         }
     }
@@ -161,6 +169,42 @@ fun App() {
 
 @Composable
 fun LocalContextCompat() = androidx.compose.ui.platform.LocalContext.current
+
+/**
+ * Asks for the permissions a balance enquiry needs, then runs [proceed].
+ *
+ * `byCall = true` needs CALL_PHONE to place the missed call itself (without it
+ * the enquiry still works, it just opens the dialer). `byCall = false` needs
+ * SEND_SMS. Whatever is already granted is not asked for again, and if nothing
+ * is missing [proceed] runs straight away.
+ */
+typealias BalancePermRequest = (byCall: Boolean, proceed: () -> Unit) -> Unit
+
+@Composable
+fun rememberBalancePermissionRequest(): BalancePermRequest {
+    val ctx = LocalContextCompat()
+    var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val launcher = androidx.activity.compose.rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { pending?.invoke(); pending = null }
+
+    fun has(permission: String) =
+        ContextCompat.checkSelfPermission(ctx, permission) == PackageManager.PERMISSION_GRANTED
+
+    return remember {
+        { byCall, proceed ->
+            val need = buildList {
+                if (byCall) {
+                    if (!has(Manifest.permission.CALL_PHONE)) add(Manifest.permission.CALL_PHONE)
+                } else {
+                    if (!has(Manifest.permission.SEND_SMS)) add(Manifest.permission.SEND_SMS)
+                }
+            }
+            if (need.isEmpty()) proceed()
+            else { pending = proceed; launcher.launch(need.toTypedArray()) }
+        }
+    }
+}
 
 @Composable
 fun PermissionGate(onAsk: () -> Unit) {

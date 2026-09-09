@@ -1,0 +1,716 @@
+package dev.piyush.paisa.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.TrendingDown
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import dev.piyush.paisa.BalancePermRequest
+import dev.piyush.paisa.data.*
+import dev.piyush.paisa.parse.Parser
+import dev.piyush.paisa.security.AppLock
+import java.text.SimpleDateFormat
+import java.util.*
+
+/**
+ * Home used to repeat the Accounts tab: the same cards, over the same lists,
+ * from the same state. It now answers what that tab cannot. Where the money
+ * went, who received it, and whether this month is worse than the last one.
+ *
+ * Nothing here needs spending categories. The two axes are time and payee, and
+ * the stored bank messages already carry both.
+ *
+ * Every section below hides itself until it has enough data to be honest. On a
+ * fresh install only the payee and cash flow sections can say anything, so only
+ * those appear, and [UnlocksCard] says what arrives later.
+ */
+@Composable
+fun HomeScreen(ui: UiState, onGoReview: () -> Unit) {
+    if (ui.allAccounts.isEmpty()) {
+        EmptyState(
+            Icons.Default.Insights,
+            "Nothing to show yet",
+            "Open Setup and tap “Find my accounts”. Paisa reads your inbox once to see what you have."
+        )
+        return
+    }
+
+    val ins = ui.insights
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = gutter, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item { HeroBalance(ui) }
+        if (ui.reviewCount > 0) item { ReviewBanner(ui.reviewCount, onGoReview) }
+
+        if (!ins.hasData) {
+            item { WaitingCard() }
+            item { Spacer(Modifier.height(72.dp)) }
+            return@LazyColumn
+        }
+
+        item { MonthPulse(ins) }
+        item { TrendCard(ins) }
+        if (ins.topPayees.isNotEmpty()) item { TopPayeesCard(ins) }
+        if (ins.hasLastMonth && ins.movers.isNotEmpty()) item { MoversCard(ins) }
+        if (ins.repeats.isNotEmpty()) item { RepeatsCard(ins) }
+        if (ins.peopleTotal > 0 || ins.merchantTotal > 0) item { PeopleShopsCard(ins) }
+        if (ins.topSources.isNotEmpty()) item { SourcesCard(ins) }
+        if (ins.months.size >= 2) item { MonthsCard(ins) }
+        if (ins.newPayees.isNotEmpty() && ins.monthsWithData >= 2) item { NewPayeesCard(ins) }
+        UnlocksLine(ins)?.let { line -> item { UnlocksCard(line) } }
+        item { Spacer(Modifier.height(72.dp)) }
+    }
+}
+
+/** The one number the app exists to show. */
+@Composable
+fun HeroBalance(ui: UiState) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = cs.primaryContainer
+    ) {
+        Box(
+            Modifier.background(
+                Brush.linearGradient(
+                    listOf(
+                        cs.primaryContainer,
+                        cs.primaryContainer.copy(alpha = 0.55f).compositeOver(cs.surface)
+                    )
+                )
+            )
+        ) {
+            Column(Modifier.padding(22.dp)) {
+                Text(
+                    "In bank accounts",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = cs.onPrimaryContainer.copy(alpha = 0.75f)
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    money(ui.totalInBanks),
+                    style = MaterialTheme.typography.displaySmall,
+                    color = cs.onPrimaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        if (ui.anyBankUnknown) Icons.Default.ErrorOutline
+                        else Icons.Default.CheckCircleOutline,
+                        null,
+                        Modifier.size(15.dp),
+                        tint = cs.onPrimaryContainer.copy(alpha = 0.8f)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (ui.anyBankUnknown)
+                            "Some accounts still need a balance"
+                        else "Across ${ui.banks.size} " +
+                                if (ui.banks.size == 1) "account" else "accounts",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onPrimaryContainer.copy(alpha = 0.8f)
+                    )
+                }
+
+                if (ui.banks.isNotEmpty()) {
+                    HorizontalDivider(
+                        Modifier.padding(vertical = 14.dp),
+                        color = cs.onPrimaryContainer.copy(alpha = 0.15f)
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ui.banks.forEach { row ->
+                            val a = row.account
+                            val s = row.snap
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Monogram(
+                                    name = a.bank,
+                                    tint = cs.onPrimaryContainer,
+                                    container = cs.onPrimaryContainer.copy(alpha = 0.12f),
+                                    size = 32.dp
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        a.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = cs.onPrimaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        "•••• ${a.last4}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = cs.onPrimaryContainer.copy(alpha = 0.7f)
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        money(s.balance),
+                                        style = MaterialTheme.typography.titleSmall
+                                            .copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = cs.onPrimaryContainer,
+                                        maxLines = 1
+                                    )
+                                    if (s.status != BalStatus.CONFIRMED) {
+                                        Text(
+                                            if (s.status == BalStatus.ESTIMATED) "estimated" else "needs balance",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = cs.onPrimaryContainer.copy(alpha = 0.7f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ReviewBanner(count: Int, onGoReview: () -> Unit) {
+    val m = moneyColors
+    Surface(
+        Modifier.fillMaxWidth().clickable { onGoReview() },
+        shape = MaterialTheme.shapes.medium,
+        color = m.cautionContainer
+    ) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.HelpOutline, null, tint = m.caution)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (count == 1) "1 message needs review"
+                    else "$count messages need review",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = m.caution
+                )
+                Text(
+                    "Fix one and the app remembers it",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = m.caution.copy(alpha = 0.85f)
+                )
+            }
+            Icon(Icons.Default.ChevronRight, null, tint = m.caution)
+        }
+    }
+}
+
+// -------------------------------------------------------------- home sections
+
+/** The frame every insight sits in, so the column reads as one thing. */
+@Composable
+private fun InsightCard(
+    title: String,
+    trailing: String? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    title.uppercase(),
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelMedium,
+                    letterSpacing = 1.2.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (trailing != null) {
+                    Text(
+                        trailing,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun Footnote(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+}
+
+private fun percent(v: Double): String = "${kotlin.math.round(v * 100).toInt()}%"
+
+@Composable
+private fun WaitingCard() {
+    InsightCard("Home") {
+        Text("Waiting for the first bank message.", style = MaterialTheme.typography.bodyMedium)
+        Spacer(Modifier.height(4.dp))
+        Footnote("Spending, payees and month against month all fill in as messages arrive.")
+    }
+}
+
+/** Out, in, net, and how that compares with the same days of last month. */
+@Composable
+private fun MonthPulse(ins: InsightData) {
+    val m = moneyColors
+    val base = ins.spendSameDaysLastMonth
+    val diff = ins.spendThisMonth - base
+
+    InsightCard("This month", "day ${ins.dayOfMonth} of ${ins.daysThisMonth}") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                money(ins.spendThisMonth),
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.headlineMedium,
+                color = m.negative,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (ins.hasLastMonth && base > 0) {
+                val up = diff >= 0
+                DeltaPill(
+                    (if (up) "+" else "") + percent(diff / base),
+                    if (up) m.negative else m.positive,
+                    if (up) m.negativeContainer else m.positiveContainer
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Footnote(
+            if (ins.hasLastMonth && base > 0)
+                "Against ${money(base)} by this day last month"
+            else "Money out so far"
+        )
+
+        Spacer(Modifier.height(14.dp))
+        val out = ins.spendThisMonth
+        val income = ins.incomeThisMonth
+        val whole = out + income
+        SplitBar(
+            segments = listOf(
+                (if (whole > 0) (out / whole).toFloat() else 0f) to m.negative,
+                (if (whole > 0) (income / whole).toFloat() else 0f) to m.positive
+            ),
+            track = MaterialTheme.colorScheme.surfaceContainerHigh,
+            description = "Out ${money(out)}. In ${money(income)}."
+        )
+        Spacer(Modifier.height(10.dp))
+        Row {
+            Column(Modifier.weight(1f)) {
+                LegendDot(m.negative, "Out")
+                Text(money(out), style = numberStyle, color = m.negative)
+            }
+            Column(Modifier.weight(1f)) {
+                LegendDot(m.positive, "In")
+                Text(money(income), style = numberStyle, color = m.positive)
+            }
+            Column(Modifier.weight(1f)) {
+                LegendDot(MaterialTheme.colorScheme.onSurfaceVariant, "Net")
+                val net = income - out
+                Text(
+                    (if (net >= 0) "+" else "") + money(net),
+                    style = numberStyle,
+                    color = if (net >= 0) m.positive else m.negative
+                )
+            }
+        }
+
+        val extras = buildList {
+            ins.projectedMonthEnd?.let { add("On this pace the month ends at ${money(it)}.") }
+            if (ins.noSpendDays > 0) {
+                add(
+                    if (ins.noSpendDays == 1) "1 day with no spending."
+                    else "${ins.noSpendDays} days with no spending."
+                )
+            }
+            ins.biggest?.let { b ->
+                add("Biggest single payment ${money(b.amount)} on ${fmtDay.format(Date(b.ts))}.")
+            }
+            if (ins.internalTransfersExcluded > 0) {
+                add(
+                    if (ins.internalTransfersExcluded == 1)
+                        "1 credit card bill payment left out, so it is not counted twice."
+                    else "${ins.internalTransfersExcluded} credit card bill payments left out, " +
+                            "so they are not counted twice."
+                )
+            }
+        }
+        if (extras.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            extras.forEach { Footnote(it) }
+        }
+    }
+}
+
+/** This month's running spend over last month's, once there is a last month. */
+@Composable
+private fun TrendCard(ins: InsightData) {
+    val m = moneyColors
+    val faded = MaterialTheme.colorScheme.onSurfaceVariant
+
+    if (ins.hasLastMonth) {
+        val ahead = ins.spendThisMonth - ins.spendSameDaysLastMonth
+        InsightCard("Spending curve", "vs last month") {
+            DualLine(
+                current = ins.cumulativeThis,
+                previous = ins.cumulativeLast,
+                span = ins.daysThisMonth,
+                currentColor = m.negative,
+                previousColor = faded,
+                description = "Running spend. This month ${money(ins.spendThisMonth)}. " +
+                        "Last month ended at ${money(ins.spendLastMonthFull)}."
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                LegendDot(m.negative, "This month")
+                LegendDot(faded, "Last month")
+            }
+            Spacer(Modifier.height(8.dp))
+            Footnote(
+                if (ahead >= 0) "${money(ahead)} ahead of last month at this point."
+                else "${money(-ahead)} behind last month at this point."
+            )
+        }
+        return
+    }
+
+    InsightCard("Daily spending", "last ${ins.days.size} days") {
+        SparkBars(
+            values = ins.days.map { it.spend },
+            color = m.negative,
+            track = MaterialTheme.colorScheme.surfaceContainerHigh,
+            description = "Spending per day from " +
+                    "${fmtDay.format(Date(ins.days.first().start))} to " +
+                    "${fmtDay.format(Date(ins.days.last().start))}."
+        )
+        Spacer(Modifier.height(8.dp))
+        Footnote("One bar for each day. The curve against last month starts next month.")
+    }
+}
+
+@Composable
+private fun PayeeRow(name: String, value: String, share: Float, sub: String?, color: Color) {
+    Column(Modifier.padding(vertical = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                name,
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(value, style = numberStyle, color = color)
+        }
+        Spacer(Modifier.height(6.dp))
+        RankBar(share, color, MaterialTheme.colorScheme.surfaceContainerHigh)
+        if (sub != null) {
+            Spacer(Modifier.height(4.dp))
+            Footnote(sub)
+        }
+    }
+}
+
+/** Who took the money this month. */
+@Composable
+private fun TopPayeesCard(ins: InsightData) {
+    val m = moneyColors
+    val peak = ins.topPayees.maxOf { it.total }
+    InsightCard("Top payees", "this month") {
+        ins.topPayees.forEach { p ->
+            PayeeRow(
+                name = p.payee.name,
+                value = money(p.total),
+                share = if (peak > 0) (p.total / peak).toFloat() else 0f,
+                sub = if (p.count > 1)
+                    "${p.count} payments, last on ${fmtDay.format(Date(p.lastTs))}"
+                else fmtDay.format(Date(p.lastTs)),
+                color = m.negative
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Footnote(
+            "Top five took ${percent(ins.concentrationShare)} of what you spent."
+        )
+        if (ins.payeeCoverage < 0.95) {
+            Footnote(
+                "Names cover ${percent(ins.payeeCoverage)} of the spending. " +
+                        "Some banks never say who was paid."
+            )
+        }
+    }
+}
+
+/** The same payee in both months, so a rise or a fall is visible. */
+@Composable
+private fun MoversCard(ins: InsightData) {
+    val m = moneyColors
+    InsightCard("Biggest changes", "vs last month") {
+        ins.movers.forEach { mv ->
+            val up = mv.delta >= 0
+            val tint = if (up) m.negative else m.positive
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    if (up) Icons.AutoMirrored.Filled.TrendingUp
+                    else Icons.AutoMirrored.Filled.TrendingDown,
+                    null, Modifier.size(18.dp), tint = tint
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        mv.payee.name,
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Footnote("${money(mv.before)} to ${money(mv.now)}")
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    (if (up) "+" else "-") + money(kotlin.math.abs(mv.delta)),
+                    style = numberStyle,
+                    color = tint
+                )
+            }
+        }
+    }
+}
+
+/** Payments that come back every month, found without any category. */
+@Composable
+private fun RepeatsCard(ins: InsightData) {
+    val m = moneyColors
+    InsightCard("Repeat payments", "${ins.repeats.size}") {
+        ins.repeats.take(5).forEach { r ->
+            val missed = ins.missedRepeats.any { it.payee.key == r.payee.key }
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    when {
+                        missed -> Icons.Default.ErrorOutline
+                        r.seenThisMonth -> Icons.Default.CheckCircleOutline
+                        else -> Icons.Default.Autorenew
+                    },
+                    null,
+                    Modifier.size(18.dp),
+                    tint = when {
+                        missed -> m.caution
+                        r.seenThisMonth -> m.positive
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        r.payee.name,
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Footnote(
+                        when {
+                            missed -> "Usually by day ${r.expectedDay}. " +
+                                    "Last paid ${fmtDay.format(Date(r.lastTs))}."
+                            r.seenThisMonth -> "Paid this month. Seen in ${r.monthsSeen} months."
+                            else -> "Usually around day ${r.expectedDay}. " +
+                                    "Seen in ${r.monthsSeen} months."
+                        }
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(money(r.typical), style = numberStyle)
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Footnote("Found from the same payee, a steady amount, and a monthly gap.")
+    }
+}
+
+/** Money sent to a person against money paid to a shop. */
+@Composable
+private fun PeopleShopsCard(ins: InsightData) {
+    val cs = MaterialTheme.colorScheme
+    val whole = ins.peopleTotal + ins.merchantTotal
+    InsightCard("People and shops", "this month") {
+        SplitBar(
+            segments = listOf(
+                (if (whole > 0) (ins.peopleTotal / whole).toFloat() else 0f) to cs.tertiary,
+                (if (whole > 0) (ins.merchantTotal / whole).toFloat() else 0f) to cs.primary
+            ),
+            track = cs.surfaceContainerHigh,
+            description = "Sent to people ${money(ins.peopleTotal)}. " +
+                    "Paid to shops ${money(ins.merchantTotal)}."
+        )
+        Spacer(Modifier.height(12.dp))
+        Row {
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Person, null, Modifier.size(15.dp), tint = cs.tertiary)
+                    Spacer(Modifier.width(5.dp))
+                    Footnote("Sent to people")
+                }
+                Text(money(ins.peopleTotal), style = numberStyle, color = cs.tertiary)
+            }
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Storefront, null, Modifier.size(15.dp), tint = cs.primary)
+                    Spacer(Modifier.width(5.dp))
+                    Footnote("Paid to shops")
+                }
+                Text(money(ins.merchantTotal), style = numberStyle, color = cs.primary)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Footnote("A UPI handle or a phone number counts as a person.")
+    }
+}
+
+/** Where money came in from this month. */
+@Composable
+private fun SourcesCard(ins: InsightData) {
+    val m = moneyColors
+    val peak = ins.topSources.maxOf { it.total }
+    InsightCard("Who paid you", "this month") {
+        ins.topSources.forEach { p ->
+            PayeeRow(
+                name = p.payee.name,
+                value = money(p.total),
+                share = if (peak > 0) (p.total / peak).toFloat() else 0f,
+                sub = if (p.count > 1)
+                    "${p.count} payments, last on ${fmtDay.format(Date(p.lastTs))}"
+                else fmtDay.format(Date(p.lastTs)),
+                color = m.positive
+            )
+        }
+    }
+}
+
+@Composable
+private fun MonthsCard(ins: InsightData) {
+    val m = moneyColors
+    InsightCard("Month by month", "spending") {
+        MonthBars(
+            points = ins.months.map { it.label to it.spend },
+            color = m.negative,
+            track = MaterialTheme.colorScheme.surfaceContainerHigh,
+            description = ins.months.joinToString(". ") {
+                "${it.label}, out ${money(it.spend)}, in ${money(it.income)}"
+            }
+        )
+    }
+}
+
+@Composable
+private fun NewPayeesCard(ins: InsightData) {
+    InsightCard("New this month", "${ins.newPayees.size}") {
+        ins.newPayees.forEach { p ->
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    p.payee.name,
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(money(p.total), style = numberStyle)
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Footnote("Payees you had not paid before this month.")
+    }
+}
+
+/**
+ * What the home screen cannot show yet, and when it can. Better to say so than
+ * to draw a chart from two days of data.
+ */
+private fun UnlocksLine(ins: InsightData): String? {
+    val waiting = buildList {
+        if (!ins.hasLastMonth) add("month against month")
+        if (ins.repeats.isEmpty() && ins.monthsWithData < 3) add("repeat payments")
+        if (ins.months.size < 2) add("month by month")
+    }
+    if (waiting.isEmpty()) return null
+    val what = when (waiting.size) {
+        1 -> waiting[0]
+        2 -> "${waiting[0]} and ${waiting[1]}"
+        else -> waiting.dropLast(1).joinToString(", ") + " and " + waiting.last()
+    }
+    val watched = if (ins.daysOfHistory == 1) "1 day" else "${ins.daysOfHistory} days"
+    return "Still collecting: $what. Paisa has been watching for $watched, and it " +
+            "keeps only what arrives from now on, so these fill in as the months pass."
+}
+
+@Composable
+private fun UnlocksCard(line: String) {
+    Surface(
+        Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainer
+    ) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Default.Schedule, null,
+                Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.width(12.dp))
+            Footnote(line)
+        }
+    }
+}

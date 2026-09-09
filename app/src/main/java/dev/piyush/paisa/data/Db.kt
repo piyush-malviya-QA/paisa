@@ -2,6 +2,7 @@ package dev.piyush.paisa.data
 
 import android.content.Context
 import androidx.room.*
+import androidx.room.migration.Migration
 import dev.piyush.paisa.security.DbKey
 import dev.piyush.paisa.security.SecureStore
 import kotlinx.coroutines.flow.Flow
@@ -117,8 +118,6 @@ interface PaisaDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun addAccount(a: Account)
     @Update suspend fun updateAccount(a: Account)
-    @Query("SELECT * FROM accounts WHERE id = :id")
-    suspend fun account(id: String): Account?
     @Query("DELETE FROM accounts WHERE id = :id")
     suspend fun deleteAccount(id: String)
     /** A debit card pointing at a deleted account would dangle. Cut it loose. */
@@ -131,20 +130,12 @@ interface PaisaDao {
     @Update suspend fun updateTxn(t: Txn)
     @Query("SELECT * FROM txns WHERE excluded = 0 AND needsReview = 0 ORDER BY ts DESC LIMIT :limit")
     fun recent(limit: Int): Flow<List<Txn>>
-    @Query("SELECT * FROM txns WHERE accountId = :acc AND excluded = 0 AND needsReview = 0 ORDER BY ts DESC")
-    fun forAccount(acc: String): Flow<List<Txn>>
-    @Query("SELECT * FROM txns WHERE accountId = :acc AND excluded = 0 AND needsReview = 0 ORDER BY ts ASC")
-    suspend fun forAccountAsc(acc: String): List<Txn>
     @Query("SELECT * FROM txns WHERE excluded = 0 ORDER BY ts ASC")
     fun allAsc(): Flow<List<Txn>>
+    @Query("SELECT * FROM txns WHERE excluded = 0 ORDER BY ts ASC")
+    suspend fun allAscNow(): List<Txn>
     @Query("SELECT * FROM txns WHERE needsReview = 1 AND excluded = 0 ORDER BY ts DESC")
     fun review(): Flow<List<Txn>>
-    @Query("SELECT COUNT(*) FROM txns WHERE excluded = 0 AND needsReview = 0 AND ts >= :from")
-    fun countSince(from: Long): Flow<Int>
-    @Query("SELECT COUNT(*) FROM txns")
-    suspend fun total(): Int
-    @Query("SELECT MAX(ts) FROM txns")
-    suspend fun latestTs(): Long?
     @Query("DELETE FROM txns") suspend fun wipeTxns()
     @Query("DELETE FROM txns WHERE accountId = :acc") suspend fun deleteTxnsFor(acc: String)
     /**
@@ -157,9 +148,8 @@ interface PaisaDao {
 
     // anchors
     @Insert suspend fun addAnchor(a: ManualAnchor)
-    @Query("SELECT * FROM anchors WHERE accountId = :acc ORDER BY ts DESC LIMIT 1")
-    suspend fun latestAnchor(acc: String): ManualAnchor?
     @Query("SELECT * FROM anchors") fun anchors(): Flow<List<ManualAnchor>>
+    @Query("SELECT * FROM anchors") suspend fun anchorsNow(): List<ManualAnchor>
     @Query("DELETE FROM anchors WHERE accountId = :acc") suspend fun deleteAnchorsFor(acc: String)
 
     // raw message log
@@ -168,6 +158,8 @@ interface PaisaDao {
     fun logs(): Flow<List<RawLog>>
     @Query("SELECT * FROM raw_log ORDER BY ts DESC LIMIT 200")
     suspend fun logsNow(): List<RawLog>
+    @Query("SELECT COUNT(*) FROM raw_log")
+    suspend fun logCount(): Int
     @Query("DELETE FROM raw_log WHERE id NOT IN (SELECT id FROM raw_log ORDER BY ts DESC LIMIT 200)")
     suspend fun trimLog()
     @Query("DELETE FROM raw_log") suspend fun wipeLog()
@@ -196,7 +188,6 @@ interface PaisaDao {
 
     // learned rules
     @Insert suspend fun addLearned(l: Learned)
-    @Query("SELECT * FROM learned") suspend fun learnedNow(): List<Learned>
 
     // how many transactions each account has, used to pick a bank's main account
     @Query("SELECT accountId AS id, COUNT(*) AS n FROM txns WHERE accountId IS NOT NULL AND excluded = 0 GROUP BY accountId")
@@ -208,13 +199,51 @@ data class AccountCount(val id: String, val n: Int)
 @Database(
     entities = [Account::class, Txn::class, ManualAnchor::class, Learned::class,
         Setting::class, BankCommand::class, BalanceRequest::class, RawLog::class],
-    version = 4, exportSchema = false
+    version = 4, exportSchema = true
 )
 abstract class PaisaDb : RoomDatabase() {
     abstract fun dao(): PaisaDao
 
     companion object {
         const val NAME = "paisa.db"
+
+        private const val RECOVERY_PREFS = "paisa_db_state"
+        private const val KEY_WIPED_AT = "keystoreRecoveryWipeAt"
+
+        /**
+         * True once, the first time it is asked after the database had to be
+         * rebuilt from scratch because the Keystore could no longer unwrap its
+         * passphrase (see [open]). The caller shows the user a notice; reading
+         * it clears it.
+         */
+        fun consumeRecoveryNotice(ctx: Context): Boolean {
+            val prefs = ctx.applicationContext
+                .getSharedPreferences(RECOVERY_PREFS, Context.MODE_PRIVATE)
+            if (!prefs.contains(KEY_WIPED_AT)) return false
+            prefs.edit().remove(KEY_WIPED_AT).apply()
+            return true
+        }
+
+        private fun markRecoveryWipe(ctx: Context) {
+            ctx.applicationContext
+                .getSharedPreferences(RECOVERY_PREFS, Context.MODE_PRIVATE)
+                .edit().putLong(KEY_WIPED_AT, System.currentTimeMillis()).apply()
+        }
+
+        /**
+         * Real migrations, one per version step, oldest first.
+         *
+         * Empty today because the schema has not moved since encryption landed
+         * at version 4. The next time an @Entity changes, bump the version and
+         * add a MIGRATION_4_5 here. The builder below no longer wipes the
+         * database on a missing step: an unmigrated upgrade throws on open, in
+         * testing, instead of silently deleting every transaction, anchor and
+         * user correction on a real phone.
+         *
+         * Schemas are exported to app/schemas so each version step can be
+         * diffed in review.
+         */
+        val MIGRATIONS: Array<Migration> = arrayOf()
 
         @Volatile private var instance: PaisaDb? = null
 
@@ -247,14 +276,24 @@ abstract class PaisaDb : RoomDatabase() {
                 // file can never be opened again. Start clean rather than leave a
                 // dead app: the SMS inbox is the real source of truth, and the
                 // first-run rescan rebuilds accounts and transactions from it.
+                // Leave a marker so the app can tell the user their typed
+                // balances and review corrections were lost, rather than having
+                // them silently vanish.
                 DbKey.forget(app)
                 DbCrypto.delete(app.getDatabasePath(NAME))
+                markRecoveryWipe(app)
                 DbKey.passphrase(app)
             }
             DbCrypto.encryptIfPlaintext(app, NAME, passphrase)
             return Room.databaseBuilder(app, PaisaDb::class.java, NAME)
                 .openHelperFactory(SupportOpenHelperFactory(passphrase.toByteArray(Charsets.UTF_8)))
-                .fallbackToDestructiveMigration(true)
+                .addMigrations(*MIGRATIONS)
+                // Destructive only for the pre-encryption databases (versions 1
+                // to 3). Those were plaintext, DbCrypto already treats the SMS
+                // inbox as their source of truth, and no real migration path to
+                // the encrypted schema was ever written. Every version from 4
+                // on must migrate properly or fail loudly.
+                .fallbackToDestructiveMigrationFrom(true, 1, 2, 3)
                 .build()
         }
     }

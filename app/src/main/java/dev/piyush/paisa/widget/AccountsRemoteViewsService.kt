@@ -8,7 +8,6 @@ import dev.piyush.paisa.R
 import dev.piyush.paisa.data.AccountRow
 import dev.piyush.paisa.data.BalStatus
 import dev.piyush.paisa.data.TYPE_CARD
-import dev.piyush.paisa.ui.money
 import kotlinx.coroutines.runBlocking
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -64,7 +63,9 @@ private class AccountsFactory(
             if (level == WidgetLevel.COMPACT) R.layout.widget_row_compact else R.layout.widget_row_detailed
         )
         rv.setTextViewText(R.id.row_name, a.name)
-        rv.setTextViewText(R.id.row_amount, money(s.balance))
+        // Masked: the amount is behind the app lock. The colour still says
+        // whether this row is money in (green) or owed (red).
+        rv.setTextViewText(R.id.row_amount, if (s.balance == null) "--" else WIDGET_MASK)
         rv.setTextColor(R.id.row_amount, amountColor)
 
         if (level != WidgetLevel.COMPACT) {
