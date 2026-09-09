@@ -317,6 +317,64 @@ fun HeroBalance(ui: UiState) {
                         color = cs.onPrimaryContainer.copy(alpha = 0.8f)
                     )
                 }
+
+                if (ui.banks.isNotEmpty()) {
+                    HorizontalDivider(
+                        Modifier.padding(vertical = 14.dp),
+                        color = cs.onPrimaryContainer.copy(alpha = 0.15f)
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ui.banks.forEach { row ->
+                            val a = row.account
+                            val s = row.snap
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Monogram(
+                                    name = a.bank,
+                                    tint = cs.onPrimaryContainer,
+                                    container = cs.onPrimaryContainer.copy(alpha = 0.12f),
+                                    size = 32.dp
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        a.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = cs.onPrimaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        "•••• ${a.last4}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = cs.onPrimaryContainer.copy(alpha = 0.7f)
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        money(s.balance),
+                                        style = MaterialTheme.typography.titleSmall
+                                            .copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = cs.onPrimaryContainer,
+                                        maxLines = 1
+                                    )
+                                    if (s.status != BalStatus.CONFIRMED) {
+                                        Text(
+                                            if (s.status == BalStatus.ESTIMATED) "estimated" else "needs balance",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = cs.onPrimaryContainer.copy(alpha = 0.7f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1359,70 +1417,6 @@ fun SetupScreen(vm: Vm, ui: UiState, onScan: () -> Unit) {
                 }
             }
         }
-        item {
-            ActionCard(
-                icon = Icons.Default.Sync,
-                title = "Refresh all balances",
-                body = "Asks every bank for the current balance. The replies arrive as SMS " +
-                        "and the app reads them on its own.",
-                footnote = "Use the missed call. It is free and it needs no registration. " +
-                        "SMS banking works only if you registered for it at an ATM or in net banking."
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { vm.askAllBalances(byCall = true) }) {
-                        Text("Missed call, free")
-                    }
-                    OutlinedButton(onClick = { vm.askAllBalances(byCall = false) }) { Text("By SMS") }
-                }
-            }
-        }
-
-        item { SectionTitle("Balance enquiry codes") }
-        item {
-            Text(
-                "Banks change these codes without notice. If a bank does not reply, correct " +
-                        "the code here. Use {last4} where the bank wants your account digits.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        item {
-            OutlinedButton(onClick = { vm.resetCodes() }) { Text("Reset codes to latest") }
-        }
-        items(cmds, key = { it.bank }) { c -> CommandRow(c, vm) }
-
-        item { SectionTitle("Security") }
-        item {
-            ActionCard(
-                icon = Icons.Default.Lock,
-                title = "App lock",
-                body = "Paisa asks for your fingerprint or your PIN each time it opens, " +
-                        "and again whenever you leave it. What it stores on the phone is " +
-                        "encrypted, so a copy of the file taken off this phone cannot be read.",
-                footnote = "Screenshots and screen recording are blocked while Paisa is open."
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { changePinOpen = true }) { Text("Change PIN") }
-                    OutlinedButton(onClick = { AppLock.lock() }) { Text("Lock now") }
-                }
-            }
-        }
-
-        item { SectionTitle("Bank messages received") }
-        item {
-            ActionCard(
-                icon = Icons.Default.Description,
-                title = "Message log",
-                body = "Every message from a bank is listed below with what the app did " +
-                        "with it. If something did not get counted, the reason is here."
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { shareOpen = true }) { Text("Share diagnostics") }
-                    OutlinedButton(onClick = { vm.clearLog() }) { Text("Clear log") }
-                }
-            }
-        }
-        items(logs, key = { it.id }) { l -> LogRow(l) }
 
         item { SectionTitle("Your accounts") }
         item {
@@ -1441,6 +1435,72 @@ fun SetupScreen(vm: Vm, ui: UiState, onScan: () -> Unit) {
             }
         }
         items(ui.allAccounts, key = { it.id }) { a -> SetupRow(a, vm, ui) }
+
+        item {
+            ActionCard(
+                icon = Icons.Default.Sync,
+                title = "Refresh all balances",
+                body = "Asks every bank for the current balance. The replies arrive as SMS " +
+                        "and the app reads them on its own.",
+                footnote = "Use the missed call. It is free and it needs no registration. " +
+                        "SMS banking works only if you registered for it at an ATM or in net banking."
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { vm.askAllBalances(byCall = true) }) {
+                        Text("Missed call, free")
+                    }
+                    OutlinedButton(onClick = { vm.askAllBalances(byCall = false) }) { Text("By SMS") }
+                }
+            }
+        }
+
+        item { SectionTitle("Security") }
+        item {
+            ActionCard(
+                icon = Icons.Default.Lock,
+                title = "App lock",
+                body = "Paisa asks for your fingerprint or your PIN each time it opens, " +
+                        "and again whenever you leave it. What it stores on the phone is " +
+                        "encrypted, so a copy of the file taken off this phone cannot be read.",
+                footnote = "Screenshots and screen recording are blocked while Paisa is open."
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { changePinOpen = true }) { Text("Change PIN") }
+                    OutlinedButton(onClick = { AppLock.lock() }) { Text("Lock now") }
+                }
+            }
+        }
+
+        item { SectionTitle("Balance enquiry codes") }
+        item {
+            Text(
+                "Banks change these codes without notice. If a bank does not reply, correct " +
+                        "the code here. Use {last4} where the bank wants your account digits.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        item {
+            OutlinedButton(onClick = { vm.resetCodes() }) { Text("Reset codes to latest") }
+        }
+        items(cmds, key = { it.bank }) { c -> CommandRow(c, vm) }
+
+        item { SectionTitle("Bank messages received") }
+        item {
+            ActionCard(
+                icon = Icons.Default.Description,
+                title = "Message log",
+                body = "Every message from a bank is listed below with what the app did " +
+                        "with it. If something did not get counted, the reason is here."
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { shareOpen = true }) { Text("Share diagnostics") }
+                    OutlinedButton(onClick = { vm.clearLog() }) { Text("Clear log") }
+                }
+            }
+        }
+        items(logs, key = { it.id }) { l -> LogRow(l) }
+
         item { Spacer(Modifier.height(72.dp)) }
     }
 }
