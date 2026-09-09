@@ -118,8 +118,6 @@ interface PaisaDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun addAccount(a: Account)
     @Update suspend fun updateAccount(a: Account)
-    @Query("SELECT * FROM accounts WHERE id = :id")
-    suspend fun account(id: String): Account?
     @Query("DELETE FROM accounts WHERE id = :id")
     suspend fun deleteAccount(id: String)
     /** A debit card pointing at a deleted account would dangle. Cut it loose. */
@@ -132,22 +130,12 @@ interface PaisaDao {
     @Update suspend fun updateTxn(t: Txn)
     @Query("SELECT * FROM txns WHERE excluded = 0 AND needsReview = 0 ORDER BY ts DESC LIMIT :limit")
     fun recent(limit: Int): Flow<List<Txn>>
-    @Query("SELECT * FROM txns WHERE accountId = :acc AND excluded = 0 AND needsReview = 0 ORDER BY ts DESC")
-    fun forAccount(acc: String): Flow<List<Txn>>
-    @Query("SELECT * FROM txns WHERE accountId = :acc AND excluded = 0 AND needsReview = 0 ORDER BY ts ASC")
-    suspend fun forAccountAsc(acc: String): List<Txn>
     @Query("SELECT * FROM txns WHERE excluded = 0 ORDER BY ts ASC")
     fun allAsc(): Flow<List<Txn>>
     @Query("SELECT * FROM txns WHERE excluded = 0 ORDER BY ts ASC")
     suspend fun allAscNow(): List<Txn>
     @Query("SELECT * FROM txns WHERE needsReview = 1 AND excluded = 0 ORDER BY ts DESC")
     fun review(): Flow<List<Txn>>
-    @Query("SELECT COUNT(*) FROM txns WHERE excluded = 0 AND needsReview = 0 AND ts >= :from")
-    fun countSince(from: Long): Flow<Int>
-    @Query("SELECT COUNT(*) FROM txns")
-    suspend fun total(): Int
-    @Query("SELECT MAX(ts) FROM txns")
-    suspend fun latestTs(): Long?
     @Query("DELETE FROM txns") suspend fun wipeTxns()
     @Query("DELETE FROM txns WHERE accountId = :acc") suspend fun deleteTxnsFor(acc: String)
     /**
@@ -160,8 +148,6 @@ interface PaisaDao {
 
     // anchors
     @Insert suspend fun addAnchor(a: ManualAnchor)
-    @Query("SELECT * FROM anchors WHERE accountId = :acc ORDER BY ts DESC LIMIT 1")
-    suspend fun latestAnchor(acc: String): ManualAnchor?
     @Query("SELECT * FROM anchors") fun anchors(): Flow<List<ManualAnchor>>
     @Query("SELECT * FROM anchors") suspend fun anchorsNow(): List<ManualAnchor>
     @Query("DELETE FROM anchors WHERE accountId = :acc") suspend fun deleteAnchorsFor(acc: String)
@@ -202,7 +188,6 @@ interface PaisaDao {
 
     // learned rules
     @Insert suspend fun addLearned(l: Learned)
-    @Query("SELECT * FROM learned") suspend fun learnedNow(): List<Learned>
 
     // how many transactions each account has, used to pick a bank's main account
     @Query("SELECT accountId AS id, COUNT(*) AS n FROM txns WHERE accountId IS NOT NULL AND excluded = 0 GROUP BY accountId")

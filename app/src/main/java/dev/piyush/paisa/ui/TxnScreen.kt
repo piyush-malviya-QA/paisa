@@ -170,6 +170,3 @@ fun AccountFilterRow(ui: UiState, sel: String?, onSel: (String?) -> Unit) {
         }
     }
 }
-
-// ------------------------------------------------------------------ 4. Review
-

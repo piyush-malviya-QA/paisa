@@ -42,6 +42,18 @@ import dev.piyush.paisa.security.AppLock
 import java.text.SimpleDateFormat
 import java.util.*
 
+/**
+ * Home used to repeat the Accounts tab: the same cards, over the same lists,
+ * from the same state. It now answers what that tab cannot. Where the money
+ * went, who received it, and whether this month is worse than the last one.
+ *
+ * Nothing here needs spending categories. The two axes are time and payee, and
+ * the stored bank messages already carry both.
+ *
+ * Every section below hides itself until it has enough data to be honest. On a
+ * fresh install only the payee and cash flow sections can say anything, so only
+ * those appear, and [UnlocksCard] says what arrives later.
+ */
 @Composable
 fun HomeScreen(ui: UiState, onGoReview: () -> Unit) {
     if (ui.allAccounts.isEmpty()) {
@@ -702,6 +714,3 @@ private fun UnlocksCard(line: String) {
         }
     }
 }
-
-// ------------------------------------------------------------------ 2. Accounts
-

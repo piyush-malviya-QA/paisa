@@ -84,41 +84,6 @@ fun Monogram(name: String, tint: Color, container: Color, size: Dp = 40.dp) {
 }
 
 @Composable
-fun StatTile(title: String, value: String, sub: String? = null, tint: Color? = null) {
-    Surface(
-        Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLow
-    ) {
-        Column(Modifier.padding(14.dp)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                value,
-                style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
-                color = tint ?: MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (sub != null) {
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    sub,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@Composable
 fun StatusPill(s: BalStatus, anchorTs: Long?, onColored: Boolean = false) {
     val m = moneyColors
     val (label, color) = when (s) {
@@ -213,21 +178,6 @@ fun EmptyState(icon: androidx.compose.ui.graphics.vector.ImageVector, title: Str
     }
 }
 
-// ------------------------------------------------------------------ 1. Home
-
-/**
- * Home used to repeat the Accounts tab: the same cards, over the same lists,
- * from the same state. It now answers what that tab cannot. Where the money
- * went, who received it, and whether this month is worse than the last one.
- *
- * Nothing here needs spending categories. The two axes are time and payee, and
- * the stored bank messages already carry both.
- *
- * Every section below hides itself until it has enough data to be honest. On a
- * fresh install only the payee and cash flow sections can say anything, so only
- * those appear, and [UnlocksCard] says what arrives later.
- */
-
 @Composable
 fun InfoLine(k: String, v: String) {
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
@@ -253,6 +203,4 @@ internal fun FieldLabel(t: String) {
         modifier = Modifier.padding(bottom = 6.dp)
     )
 }
-
-// ------------------------------------------------------------------ 5. Setup
 
