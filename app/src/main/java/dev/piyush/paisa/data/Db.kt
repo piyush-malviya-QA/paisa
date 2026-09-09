@@ -168,6 +168,8 @@ interface PaisaDao {
     fun logs(): Flow<List<RawLog>>
     @Query("SELECT * FROM raw_log ORDER BY ts DESC LIMIT 200")
     suspend fun logsNow(): List<RawLog>
+    @Query("SELECT COUNT(*) FROM raw_log")
+    suspend fun logCount(): Int
     @Query("DELETE FROM raw_log WHERE id NOT IN (SELECT id FROM raw_log ORDER BY ts DESC LIMIT 200)")
     suspend fun trimLog()
     @Query("DELETE FROM raw_log") suspend fun wipeLog()

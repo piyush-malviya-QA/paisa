@@ -35,9 +35,20 @@ object DeletedAccounts {
     fun encode(ids: Set<String>): String = ids.sorted().joinToString("\n")
 }
 
-/** How long after asking a bank we still treat an incoming SMS as the answer. */
-const val REPLY_WINDOW_MS = 30 * 60 * 1000L
+/**
+ * How long after asking a bank we still treat an incoming SMS as the answer.
+ *
+ * Ten minutes, not thirty: a bank replies to a balance enquiry within seconds,
+ * and a wide window is time in which an unrelated message from anything whose
+ * sender string carries the bank's tag could be mistaken for the reply and
+ * written in as a balance.
+ */
+const val REPLY_WINDOW_MS = 10 * 60 * 1000L
 private val LAST4 = Regex("""[*xX#]{2,}\s*(\d{4,})""")
+
+/** The raw message log keeps this many rows; it is trimmed once it runs this far past. */
+private const val LOG_KEEP = 200
+private const val LOG_SLACK = 50
 
 class Repo(private val ctx: Context, val dao: PaisaDao) {
 
@@ -60,8 +71,25 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
         else -> "$bank $last4"
     }
 
+    /**
+     * The identity of one received message, used to make a re-scan idempotent.
+     *
+     * The body is hashed with SHA-256 rather than [String.hashCode], whose 32
+     * bits collide often enough that two genuinely different messages from the
+     * same sender in the same second could land on one key. The unique index on
+     * this column drops the second one on conflict, so a collision there is a
+     * transaction silently lost from the ledger.
+     */
     fun smsKey(sender: String, ts: Long, body: String): String =
-        "$sender|$ts|${body.hashCode()}"
+        "$sender|$ts|${sha256(body)}"
+
+    private fun sha256(text: String): String {
+        val bytes = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(text.toByteArray(Charsets.UTF_8))
+        return buildString(bytes.size * 2) {
+            for (b in bytes) append("%02x".format(b))
+        }
+    }
 
     suspend fun cutoff(): Long = dao.setting(KEY_CUTOFF)?.toLongOrNull() ?: 0L
 
@@ -192,7 +220,10 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
             outcome = "error: ${e.message}"
         }
         dao.addLog(RawLog(ts = ts, sender = sender, body = body, outcome = outcome))
-        dao.trimLog()
+        // The log keeps the last 200 rows. Trimming is a NOT IN subquery over the
+        // whole table, so it runs only once the log has grown a slack of 50 past
+        // the cap rather than on every single message.
+        if (dao.logCount() > LOG_KEEP + LOG_SLACK) dao.trimLog()
         return result
     }
 
@@ -202,11 +233,18 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
         if (req != null) {
             val bal = Parser.balanceFromReply(body)
             if (bal != null) {
-                // If the reply names an account, trust that over the one we asked for.
+                // If the reply names an account, it has to be one of ours at this
+                // bank. A last4 that matches nothing we hold means this is not the
+                // reply we are waiting for, however much else looks right, so it
+                // is not written in as a balance.
                 val named = LAST4.find(body)?.groupValues?.get(1)?.takeLast(4)
-                val target = named
-                    ?.let { n -> dao.accountsNow().firstOrNull { it.bank == bank && it.last4 == n } }
-                    ?.id ?: req.accountId
+                val namedAccount = named?.let { n ->
+                    dao.accountsNow().firstOrNull { it.bank == bank && it.last4 == n }
+                }
+                if (named != null && namedAccount == null) {
+                    return 0 to "reply from $bank names account ****$named, which is not one of yours"
+                }
+                val target = namedAccount?.id ?: req.accountId
                 dao.addAnchor(ManualAnchor(accountId = target, ts = ts, balance = bal))
                 dao.markAnswered(req.id)
                 return 3 to "balance $bal saved to $target"

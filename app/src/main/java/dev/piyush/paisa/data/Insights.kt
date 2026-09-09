@@ -98,8 +98,15 @@ object Insights {
 
     // ------------------------------------------------------------ time helpers
 
+    // One Calendar per worker thread, reused across calls. compute() runs on
+    // Dispatchers.Default and calls the helpers below once per transaction and
+    // per day bucket, so a fresh Calendar.getInstance() each time was thousands
+    // of throwaway allocations per rollup. Every caller reads a primitive out
+    // immediately, so nothing holds a reference to the shared instance.
+    private val scratch = ThreadLocal.withInitial { Calendar.getInstance() }
+
     private fun cal(ts: Long): Calendar =
-        Calendar.getInstance().apply { timeInMillis = ts }
+        scratch.get()!!.apply { timeInMillis = ts }
 
     fun startOfDay(ts: Long): Long = cal(ts).apply {
         set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
