@@ -137,6 +137,8 @@ interface PaisaDao {
     suspend fun forAccountAsc(acc: String): List<Txn>
     @Query("SELECT * FROM txns WHERE excluded = 0 ORDER BY ts ASC")
     fun allAsc(): Flow<List<Txn>>
+    @Query("SELECT * FROM txns WHERE excluded = 0 ORDER BY ts ASC")
+    suspend fun allAscNow(): List<Txn>
     @Query("SELECT * FROM txns WHERE needsReview = 1 AND excluded = 0 ORDER BY ts DESC")
     fun review(): Flow<List<Txn>>
     @Query("SELECT COUNT(*) FROM txns WHERE excluded = 0 AND needsReview = 0 AND ts >= :from")
@@ -160,6 +162,7 @@ interface PaisaDao {
     @Query("SELECT * FROM anchors WHERE accountId = :acc ORDER BY ts DESC LIMIT 1")
     suspend fun latestAnchor(acc: String): ManualAnchor?
     @Query("SELECT * FROM anchors") fun anchors(): Flow<List<ManualAnchor>>
+    @Query("SELECT * FROM anchors") suspend fun anchorsNow(): List<ManualAnchor>
     @Query("DELETE FROM anchors WHERE accountId = :acc") suspend fun deleteAnchorsFor(acc: String)
 
     // raw message log

@@ -12,6 +12,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** How long widget refreshes wait for a burst of database writes to settle. */
+private const val WIDGET_REFRESH_SETTLE_MS = 700L
+
 data class UiState(
     val loading: Boolean = true,
     val banks: List<AccountRow> = emptyList(),
@@ -55,8 +58,14 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
     init {
         // Any change the app makes to accounts, balances or transactions lands in
         // [ui]. Mirroring that into both widgets keeps them from disagreeing.
+        //
+        // collectLatest with a short settle delay coalesces a burst of writes
+        // (importing a scan, resolving several review rows, one SMS that writes a
+        // log row and trims it) into a single widget refresh once the dust
+        // settles, instead of rebuilding both widgets once per write.
         viewModelScope.launch {
-            ui.drop(1).collect {
+            ui.drop(1).collectLatest {
+                kotlinx.coroutines.delay(WIDGET_REFRESH_SETTLE_MS)
                 dev.piyush.paisa.widget.refreshBalanceWidget(app)
                 dev.piyush.paisa.widget.AccountsWidgetProvider.notifyDataChanged(app)
             }

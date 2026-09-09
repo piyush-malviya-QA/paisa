@@ -79,6 +79,7 @@ object SecureStore {
     fun reset(ctx: Context) {
         prefs(ctx).edit().clear().commit()
         runCatching { keystore().deleteEntry(ALIAS) }
+        cachedKey = null
     }
 
     private fun prefs(ctx: Context): SharedPreferences =
@@ -86,9 +87,16 @@ object SecureStore {
 
     private fun keystore(): KeyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
 
+    // The sealing key never changes for the life of the install, but every read
+    // and write used to re-open the Keystore and fetch the entry over IPC. Each
+    // PIN attempt does three of those. Hold the key once it is known; reset()
+    // clears it when the whole store is torn down.
+    @Volatile private var cachedKey: SecretKey? = null
+
     private fun masterKey(): SecretKey {
+        cachedKey?.let { return it }
         val existing = keystore().getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry
-        if (existing != null) return existing.secretKey
+        if (existing != null) return existing.secretKey.also { cachedKey = it }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
         generator.init(
             KeyGenParameterSpec.Builder(
@@ -101,6 +109,6 @@ object SecureStore {
                 .setUserAuthenticationRequired(false)
                 .build()
         )
-        return generator.generateKey()
+        return generator.generateKey().also { cachedKey = it }
     }
 }

@@ -49,7 +49,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
-import java.util.Locale
 
 /** What the widget draws. Read once, off the main thread, before composing. */
 private data class WidgetData(
@@ -65,12 +64,15 @@ private data class WidgetAccount(
     val status: BalStatus
 )
 
-private fun rupees(v: Double?): String {
-    if (v == null) return "--"
-    val neg = v < 0
-    return (if (neg) "-₹" else "₹") +
-            String.format(Locale.ENGLISH, "%,.2f", kotlin.math.abs(v))
-}
+/**
+ * The home screen sits in front of the app lock, and a phone is often handed
+ * over already unlocked, so the widget never prints an actual figure. It shows
+ * which accounts exist and whether each one's balance is settled, estimated or
+ * missing; the numbers themselves are behind the lock, one tap away.
+ */
+private const val MASK = "••••"
+
+private fun rupees(v: Double?): String = if (v == null) "--" else MASK
 
 /**
  * The rollup as a stream, so the composition re-reads it rather than replaying a
@@ -159,6 +161,14 @@ class BalanceWidget : GlanceAppWidget() {
                             color = GlanceTheme.colors.onSurface,
                             fontSize = if (compact) 26.sp else 30.sp,
                             fontWeight = FontWeight.Bold
+                        ),
+                        maxLines = 1
+                    )
+                    Text(
+                        "Tap to open Paisa",
+                        style = TextStyle(
+                            color = GlanceTheme.colors.onSurfaceVariant,
+                            fontSize = 10.sp
                         ),
                         maxLines = 1
                     )
