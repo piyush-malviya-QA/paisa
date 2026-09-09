@@ -1,0 +1,175 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
+package dev.piyush.paisa.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.TrendingDown
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import dev.piyush.paisa.BalancePermRequest
+import dev.piyush.paisa.data.*
+import dev.piyush.paisa.parse.Parser
+import dev.piyush.paisa.security.AppLock
+import java.text.SimpleDateFormat
+import java.util.*
+
+@Composable
+fun TxnScreen(vm: Vm, ui: UiState) {
+    val all by vm.recent.collectAsState()
+    var filter by remember { mutableStateOf<String?>(null) }
+    val names = ui.allAccounts.associate { it.id to it.name }
+    val effective = ui.allAccounts.associate { it.id to (it.linkedTo ?: it.id) }
+    val list = remember(all, filter) {
+        if (filter == null) all
+        else all.filter { (effective[it.accountId] ?: it.accountId) == filter }
+    }
+    val days = remember(list) { list.groupBy { Insights.startOfDay(it.ts) }.toList().sortedByDescending { it.first } }
+
+    Column(Modifier.fillMaxSize()) {
+        AccountFilterRow(ui, filter) { filter = it }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        if (list.isEmpty()) {
+            EmptyState(
+                Icons.Default.ReceiptLong,
+                "Nothing here yet",
+                if (filter == null) "New bank messages will appear here as they arrive."
+                else "No transactions for this account yet."
+            )
+            return@Column
+        }
+        LazyColumn(Modifier.fillMaxSize()) {
+            days.forEach { (day, rows) ->
+                stickyHeader(key = day) { DayHeader(day, rows) }
+                items(rows, key = { it.id }) { t -> TxnRow(t, names[t.accountId]) }
+            }
+            item { Spacer(Modifier.height(72.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun DayHeader(day: Long, rows: List<Txn>) {
+    val today = Insights.startOfDay(System.currentTimeMillis())
+    val label = when (day) {
+        today -> "Today"
+        today - 86_400_000L -> "Yesterday"
+        else -> fmtHeader.format(Date(day))
+    }
+    val out = rows.filter { it.kind == "DEBIT" || it.kind == "CARD_SPEND" }
+        .sumOf { it.amount ?: 0.0 }
+    Row(
+        Modifier.fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(horizontal = gutter, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            label, Modifier.weight(1f),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (out > 0) {
+            Text(
+                "-${money(out)}",
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun TxnRow(t: Txn, accountName: String?) {
+    val m = moneyColors
+    val minus = t.kind == "DEBIT" || t.kind == "CARD_SPEND"
+    val tint = if (minus) m.negative else m.positive
+    val container = if (minus) m.negativeContainer else m.positiveContainer
+    val title = t.party ?: t.kind.lowercase().replace('_', ' ')
+        .replaceFirstChar { it.uppercase() }
+
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(36.dp).clip(CircleShape).background(container),
+            Alignment.Center
+        ) {
+            Icon(
+                if (minus) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward,
+                null, Modifier.size(18.dp), tint = tint
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                "${accountName ?: "Unknown account"}  ·  ${fmtTime.format(Date(t.ts))}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            (if (minus) "-" else "+") + "₹" + amount(t.amount),
+            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+            color = tint
+        )
+    }
+}
+
+@Composable
+fun AccountFilterRow(ui: UiState, sel: String?, onSel: (String?) -> Unit) {
+    val visible = ui.allAccounts.filter { it.linkedTo == null && !it.hidden }
+    LazyRow(
+        Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = gutter, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        item { FilterChip(sel == null, { onSel(null) }, { Text("All") }) }
+        items(visible, key = { it.id }) { a ->
+            FilterChip(sel == a.id, { onSel(a.id) }, { Text(a.name) })
+        }
+    }
+}
+
+// ------------------------------------------------------------------ 4. Review
+

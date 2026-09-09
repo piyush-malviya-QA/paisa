@@ -472,8 +472,7 @@ private fun waitMessage(waitMs: Long): String {
  * face matching, is not a good enough gate for someone's bank balances. Phones
  * without a strong sensor simply use the PIN, which is no worse off.
  */
-private val BIOMETRIC_KINDS = BiometricManager.Authenticators.BIOMETRIC_STRONG or
-        BiometricManager.Authenticators.BIOMETRIC_WEAK
+private val BIOMETRIC_KINDS = BiometricManager.Authenticators.BIOMETRIC_STRONG
 
 private fun biometricReady(ctx: Context): Boolean =
     BiometricManager.from(ctx).canAuthenticate(BIOMETRIC_KINDS) ==
