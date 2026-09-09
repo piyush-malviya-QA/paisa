@@ -75,6 +75,16 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { diagnosticsDir().listFiles()?.forEach { it.delete() } }
         }
+        // If the database had to be rebuilt from scratch because the phone's
+        // Keystore could no longer open it, say so once. Discovered accounts and
+        // transactions come back on the rescan; typed balances and review
+        // corrections do not.
+        if (PaisaDb.consumeRecoveryNotice(app)) {
+            _scanMsg.value = "This phone's secure storage was reset, so Paisa had to " +
+                    "rebuild its database. Your accounts and recent transactions will " +
+                    "come back from your SMS inbox, but balances you typed and review " +
+                    "fixes you made were lost."
+        }
     }
 
     private fun build(accs: List<Account>, txns: List<Txn>, anchors: List<ManualAnchor>): UiState {

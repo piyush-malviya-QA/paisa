@@ -1368,10 +1368,35 @@ fun SetupScreen(vm: Vm, ui: UiState, onScan: () -> Unit) {
     var addOpen by remember { mutableStateOf(false) }
     var shareOpen by remember { mutableStateOf(false) }
     var changePinOpen by remember { mutableStateOf(false) }
+    var confirmClearTxns by remember { mutableStateOf(false) }
+    var confirmClearLog by remember { mutableStateOf(false) }
 
     if (changePinOpen) {
         ChangePin(onFinished = { changePinOpen = false })
         return
+    }
+
+    if (confirmClearTxns) {
+        ConfirmDialog(
+            title = "Clear all recorded activity?",
+            body = "Every transaction Paisa has recorded is removed. Your accounts, " +
+                    "names and card limits stay. New messages are tracked again from now. " +
+                    "This cannot be undone.",
+            confirmText = "Clear activity",
+            onDismiss = { confirmClearTxns = false },
+            onConfirm = { confirmClearTxns = false; vm.clearTransactions() }
+        )
+    }
+
+    if (confirmClearLog) {
+        ConfirmDialog(
+            title = "Clear the message log?",
+            body = "The list of bank messages and what Paisa did with each one is " +
+                    "removed. Your accounts and recorded activity are not touched.",
+            confirmText = "Clear log",
+            onDismiss = { confirmClearLog = false },
+            onConfirm = { confirmClearLog = false; vm.clearLog() }
+        )
     }
 
     if (addOpen) {
@@ -1411,7 +1436,7 @@ fun SetupScreen(vm: Vm, ui: UiState, onScan: () -> Unit) {
                         }
                         Text(if (scanning) "Reading…" else "Find my accounts")
                     }
-                    OutlinedButton(onClick = { vm.clearTransactions() }, enabled = !scanning) {
+                    OutlinedButton(onClick = { confirmClearTxns = true }, enabled = !scanning) {
                         Text("Clear activity")
                     }
                 }
@@ -1495,7 +1520,7 @@ fun SetupScreen(vm: Vm, ui: UiState, onScan: () -> Unit) {
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { shareOpen = true }) { Text("Share diagnostics") }
-                    OutlinedButton(onClick = { vm.clearLog() }) { Text("Clear log") }
+                    OutlinedButton(onClick = { confirmClearLog = true }) { Text("Clear log") }
                 }
             }
         }
@@ -1525,6 +1550,33 @@ private fun ShareDiagnosticsDialog(onDismiss: () -> Unit, onConfirm: () -> Unit)
             )
         },
         confirmButton = { Button(onClick = onConfirm) { Text("Share it") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+/** A yes/no gate in front of an action that throws data away for good. */
+@Composable
+private fun ConfirmDialog(
+    title: String,
+    body: String,
+    confirmText: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Default.DeleteOutline, null) },
+        title = { Text(title) },
+        text = { Text(body, style = MaterialTheme.typography.bodyMedium) },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                )
+            ) { Text(confirmText) }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }

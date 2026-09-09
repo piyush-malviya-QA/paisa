@@ -75,6 +75,10 @@ android {
     testOptions { unitTests.isIncludeAndroidResources = true }
 }
 
+// Room writes the schema of each database version here, so a version step can be
+// diffed in review and a migration test can replay it.
+ksp { arg("room.schemaLocation", "$projectDir/schemas") }
+
 if (!canSignRelease) {
     gradle.projectsEvaluated {
         logger.lifecycle(
