@@ -211,18 +211,20 @@ private fun MarkSubscriptionDialog(t: Txn, onDismiss: () -> Unit, onConfirm: (In
                 Spacer(Modifier.height(14.dp))
                 Text("How often does it repeat?", style = MaterialTheme.typography.labelLarge)
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     presets.forEach { (n, label) ->
                         FilterChip(
                             selected = !customOpen && months == n,
                             onClick = { months = n; customOpen = false },
-                            label = { Text(label) }
+                            label = { Text(label) },
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                     FilterChip(
                         selected = customOpen,
                         onClick = { customOpen = true },
-                        label = { Text("Every _ months") }
+                        label = { Text("Every _ months") },
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
                 AnimatedVisibility(customOpen) {
