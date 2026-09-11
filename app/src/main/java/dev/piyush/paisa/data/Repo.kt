@@ -205,19 +205,24 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
      * Handles one incoming message.
      * Returns 0 ignored, 1 stored, 2 stored but needs review, 3 recorded as a balance.
      *
-     * Every message from a bank is written to the log with what happened to it, so a
-     * message that does not parse can be looked at instead of guessed at.
+     * Every message is written to the log with what happened to it, even one from a
+     * sender we don't recognise as a bank, so nothing the app received is ever
+     * invisible — only guessed at.
      */
     suspend fun ingest(sender: String, ts: Long, body: String): Int {
-        val bank = Parser.bankOf(sender) ?: return 0
+        val bank = Parser.bankOf(sender)
         var outcome: String
         var result = 0
-        try {
-            val r = classify(bank, sender, ts, body)
-            result = r.first
-            outcome = r.second
-        } catch (e: Exception) {
-            outcome = "error: ${e.message}"
+        if (bank == null) {
+            outcome = "unknown sender, not from a recognised bank"
+        } else {
+            try {
+                val r = classify(bank, sender, ts, body)
+                result = r.first
+                outcome = r.second
+            } catch (e: Exception) {
+                outcome = "error: ${e.message}"
+            }
         }
         dao.addLog(RawLog(ts = ts, sender = sender, body = body, outcome = outcome))
         // The log keeps the last 200 rows. Trimming is a NOT IN subquery over the
@@ -249,7 +254,10 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
                 dao.markAnswered(req.id)
                 return 3 to "balance $bal saved to $target"
             }
-            return 0 to "waiting for a balance from $bank, but this message has none"
+            // Not a balance reply after all. Leave the request open in case the
+            // real reply is still coming, and fall through so this message gets
+            // a normal chance to be parsed as a transaction instead of being
+            // dropped just because a balance check happens to be pending.
         }
 
         // 2. Only messages newer than the cutoff become transactions.

@@ -99,15 +99,15 @@ RULES = [
 
  # ---------------------------------------------------------------- Kotak
  ('KOTAK_UPI_OUT','KOTAK','DEBIT','BANK',
-  r'Sent\s+Rs\.?\s*'+AMT+r'\s+from\s+Kotak\s+Bank\s+AC\s+[xX]*'+ACC+r'\s+to\s+(?P<party>\S+)\s+on\s',{}),
+  r'Sent\s+Rs\.?\s*'+AMT+r'\s+from\s+Kotak\s+Bank\s+A/?[Cc]\s+[xX]*'+ACC+r'\s+to\s+(?P<party>.+?)\s+on\s',{}),
  ('KOTAK_UPI_IN','KOTAK','CREDIT','BANK',
-  r'Received\s+Rs\.?\s*'+AMT+r'\s+in\s+your\s+Kotak\s+Bank\s+AC\s+[xX]*'+ACC+r'\s+from\s+(?P<party>\S+)\s+on\s',{}),
+  r'Received\s+Rs\.?\s*'+AMT+r'\s+in\s+your\s+Kotak\s+Bank\s+A/?[Cc]\s+[xX]*'+ACC+r'\s+from\s+(?P<party>.+?)\s+on\s',{}),
  ('KOTAK_NACH_IN','KOTAK','CREDIT','BANK',
   r'INR\s*'+AMT+r'\s+is\s+credited\s+to\s+your\s+Account\s+[xX]*'+ACC+r'\s+on\s+\S+\s+towards\s+(?P<party>.+?)\s+Kotak',{}),
  ('KOTAK_NEFT_IN','KOTAK','CREDIT','BANK',
   r'Rs\.?\s*'+AMT+r'\s+credited\s+to\s+your\s+Kotak\s+Bank\s+a/c\s+[xX]*'+ACC+r'\s+via\s+(?P<party>\S+)',{}),
  ('KOTAK_EMI_DR','KOTAK','DEBIT','BANK',
-  r'INR\s*'+AMT+r'\s+is\s+debited\s+from\s+Kotak\s+Bank\s+A/c\s+[xX]*'+ACC+r'\s+towards\s+(?P<party>\S+)',{}),
+  r'INR\s*'+AMT+r'\s+is\s+debited\s+from\s+Kotak\s+Bank\s+A/c\s+[xX]*'+ACC+r'\s+towards\s+(?P<party>.{1,60})',{}),
  ('KOTAK_EMI_DR2','KOTAK','DEBIT','BANK',
   r'Amount\s+of\s+Rs\.?\s*'+AMT+r'\s+has\s+been\s+debited\s+from\s+your\s+Kotak\s+bank\s+account\s+[xX]*'+ACC+r'\s+on\s+\S+\s+towards\s+(?P<party>.{1,60})',{}),
  ('KOTAK_PG_DR','KOTAK','DEBIT','BANK',

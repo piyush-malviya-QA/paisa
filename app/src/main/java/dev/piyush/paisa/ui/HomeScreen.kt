@@ -81,7 +81,7 @@ fun HomeScreen(ui: UiState, onGoReview: () -> Unit) {
         }
 
         item { MonthPulse(ins) }
-        item { TrendCard(ins) }
+        if (ins.hasLastMonth) item { TrendCard(ins) }
         if (ins.topPayees.isNotEmpty()) item { TopPayeesCard(ins) }
         if (ins.hasLastMonth && ins.movers.isNotEmpty()) item { MoversCard(ins) }
         if (ins.repeats.isNotEmpty()) item { RepeatsCard(ins) }
@@ -394,43 +394,27 @@ private fun TrendCard(ins: InsightData) {
     val m = moneyColors
     val faded = MaterialTheme.colorScheme.onSurfaceVariant
 
-    if (ins.hasLastMonth) {
-        val ahead = ins.spendThisMonth - ins.spendSameDaysLastMonth
-        InsightCard("Spending curve", "vs last month") {
-            DualLine(
-                current = ins.cumulativeThis,
-                previous = ins.cumulativeLast,
-                span = ins.daysThisMonth,
-                currentColor = m.negative,
-                previousColor = faded,
-                description = "Running spend. This month ${money(ins.spendThisMonth)}. " +
-                        "Last month ended at ${money(ins.spendLastMonthFull)}."
-            )
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                LegendDot(m.negative, "This month")
-                LegendDot(faded, "Last month")
-            }
-            Spacer(Modifier.height(8.dp))
-            Footnote(
-                if (ahead >= 0) "${money(ahead)} ahead of last month at this point."
-                else "${money(-ahead)} behind last month at this point."
-            )
-        }
-        return
-    }
-
-    InsightCard("Daily spending", "last ${ins.days.size} days") {
-        SparkBars(
-            values = ins.days.map { it.spend },
-            color = m.negative,
-            track = MaterialTheme.colorScheme.surfaceContainerHigh,
-            description = "Spending per day from " +
-                    "${fmtDay.format(Date(ins.days.first().start))} to " +
-                    "${fmtDay.format(Date(ins.days.last().start))}."
+    val ahead = ins.spendThisMonth - ins.spendSameDaysLastMonth
+    InsightCard("Spending curve", "vs last month") {
+        DualLine(
+            current = ins.cumulativeThis,
+            previous = ins.cumulativeLast,
+            span = ins.daysThisMonth,
+            currentColor = m.negative,
+            previousColor = faded,
+            description = "Running spend. This month ${money(ins.spendThisMonth)}. " +
+                    "Last month ended at ${money(ins.spendLastMonthFull)}."
         )
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            LegendDot(m.negative, "This month")
+            LegendDot(faded, "Last month")
+        }
         Spacer(Modifier.height(8.dp))
-        Footnote("One bar for each day. The curve against last month starts next month.")
+        Footnote(
+            if (ahead >= 0) "${money(ahead)} ahead of last month at this point."
+            else "${money(-ahead)} behind last month at this point."
+        )
     }
 }
 

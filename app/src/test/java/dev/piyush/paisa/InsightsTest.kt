@@ -253,7 +253,6 @@ class InsightsTest {
         val ins = run(listOf(bank()), txns)
         assertEquals(8, ins.daysOfHistory)
         assertEquals(6, ins.noSpendDays)
-        assertEquals(8, ins.days.size)
     }
 
     @Test

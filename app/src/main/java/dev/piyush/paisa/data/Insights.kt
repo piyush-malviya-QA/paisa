@@ -26,8 +26,6 @@ data class Movement(val payee: Payee, val now: Double, val before: Double) {
 
 data class MonthPoint(val start: Long, val label: String, val spend: Double, val income: Double)
 
-data class DayPoint(val start: Long, val spend: Double)
-
 /** A payment that comes back every month: rent, an EMI, a subscription. */
 data class Repeat(
     val payee: Payee,
@@ -58,7 +56,6 @@ data class InsightData(
     val cumulativeThis: List<Double> = emptyList(),
     val cumulativeLast: List<Double> = emptyList(),
     val months: List<MonthPoint> = emptyList(),
-    val days: List<DayPoint> = emptyList(),
 
     val topPayees: List<PayeeTotal> = emptyList(),
     val concentrationShare: Double = 0.0,
@@ -226,12 +223,7 @@ object Insights {
             }
         }
 
-        val stripDays = minOf(30, maxOf(daysOfHistory, 1))
         val byDay = spends.groupBy { startOfDay(it.ts) }
-        val days = (stripDays - 1 downTo 0).map { back ->
-            val d = today - back * DAY_MS
-            DayPoint(d, Balance.round2(sum(byDay[d].orEmpty())))
-        }
 
         val noSpendFrom = maxOf(thisMonth, firstDay)
         var noSpend = 0
@@ -291,7 +283,6 @@ object Insights {
             cumulativeThis = cumThis,
             cumulativeLast = cumLast,
             months = months,
-            days = days,
             topPayees = top.take(5),
             concentrationShare = concentration,
             movers = movers,
