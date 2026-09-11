@@ -52,6 +52,7 @@ fun SetupScreen(vm: Vm, ui: UiState, balancePerms: BalancePermRequest, onScan: (
     var changePinOpen by remember { mutableStateOf(false) }
     var confirmClearTxns by remember { mutableStateOf(false) }
     var confirmClearLog by remember { mutableStateOf(false) }
+    var manualOpen by remember { mutableStateOf(false) }
 
     if (changePinOpen) {
         ChangePin(onFinished = { changePinOpen = false })
@@ -85,6 +86,13 @@ fun SetupScreen(vm: Vm, ui: UiState, balancePerms: BalancePermRequest, onScan: (
         AddAccountDialog(ui, onDismiss = { addOpen = false }) {
             vm.addAccount(bank, last4, type, name, creditLimit, linkedTo)
         }
+    }
+
+    if (manualOpen) {
+        ManualSmsDialog(
+            onDismiss = { manualOpen = false },
+            onSubmit = { sender, body -> manualOpen = false; vm.ingestManual(sender, body) }
+        )
     }
 
     if (shareOpen) {
@@ -211,10 +219,63 @@ fun SetupScreen(vm: Vm, ui: UiState, balancePerms: BalancePermRequest, onScan: (
                 }
             }
         }
+        item {
+            OutlinedButton(onClick = { manualOpen = true }) {
+                Icon(Icons.Default.Add, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Add a message by hand")
+            }
+        }
         items(logs, key = { it.id }) { l -> LogRow(l) }
 
         item { Spacer(Modifier.height(72.dp)) }
     }
+}
+
+/**
+ * Lets a bank message that never reached the app - the phone was off, the app
+ * wasn't the default SMS app in time - be typed or pasted in and parsed exactly
+ * like one that just arrived.
+ */
+@Composable
+private fun ManualSmsDialog(onDismiss: () -> Unit, onSubmit: (sender: String, body: String) -> Unit) {
+    var sender by remember { mutableStateOf("") }
+    var body by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Default.Edit, null) },
+        title = { Text("Add a message by hand") },
+        text = {
+            Column {
+                Text(
+                    "Paste the sender and the full text of a bank SMS Paisa missed. " +
+                            "It is saved with today's date and time.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    sender, { sender = it },
+                    label = { Text("Sender, e.g. JD-HDFCBK-S") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    body, { body = it },
+                    label = { Text("Message text") },
+                    minLines = 3, maxLines = 6, modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = sender.isNotBlank() && body.isNotBlank(),
+                onClick = { onSubmit(sender.trim(), body.trim()) }
+            ) { Text("Parse and save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 /**
