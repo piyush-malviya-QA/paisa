@@ -26,6 +26,7 @@ data class UiState(
     val txnCountThisMonth: Int = 0,
     val spentThisMonth: Double = 0.0,
     val spentThisWeek: Double = 0.0,
+    val monthlyBudget: Double? = null,
     val reviewCount: Int = 0,
     val allAccounts: List<Account> = emptyList(),
     val insights: InsightData = InsightData.EMPTY
@@ -53,8 +54,8 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
     val budgets = dao.budgets().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val ui: StateFlow<UiState> =
-        combine(dao.accounts(), dao.allAsc(), dao.anchors()) { accs, txns, anchors ->
-            build(accs, txns, anchors)
+        combine(dao.accounts(), dao.allAsc(), dao.anchors(), dao.budgets()) { accs, txns, anchors, budgets ->
+            build(accs, txns, anchors, budgets)
         }.flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.Eagerly, UiState())
 
@@ -90,7 +91,12 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun build(accs: List<Account>, txns: List<Txn>, anchors: List<ManualAnchor>): UiState {
+    private fun build(
+        accs: List<Account>,
+        txns: List<Txn>,
+        anchors: List<ManualAnchor>,
+        budgets: List<Budget>
+    ): UiState {
         // The account rollup is shared with the home screen widget, so there is
         // exactly one answer to "how much is in my bank accounts".
         val p = Portfolio.compute(accs, txns, anchors)
@@ -117,6 +123,8 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
             txnCountThisMonth = monthTxns.count { it.kind != "CARD_STATEMENT" && it.kind != "BALANCE" },
             spentThisMonth = spent,
             spentThisWeek = spentWeek,
+            monthlyBudget = budgets.firstOrNull { it.period == BUDGET_MONTHLY }
+                ?.amount?.takeIf { it > 0 },
             reviewCount = txns.count { it.needsReview },
             allAccounts = accs,
             insights = Insights.compute(accs, txns, now, payeeCache)

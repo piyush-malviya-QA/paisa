@@ -76,7 +76,7 @@ fun HomeScreen(ui: UiState, onGoReview: () -> Unit) {
         if (ui.reviewCount > 0) item { ReviewBanner(ui.reviewCount, onGoReview) }
 
         if (ins.hasData) {
-            item { MonthPulse(ins) }
+            item { MonthPulse(ins, ui.monthlyBudget) }
             if (ins.hasLastMonth) item { TrendCard(ins) }
             if (ins.topPayees.isNotEmpty()) item { TopPayeesCard(ins) }
             if (ins.hasLastMonth && ins.movers.isNotEmpty()) item { MoversCard(ins) }
@@ -320,18 +320,25 @@ private fun percent(v: Double): String = "${kotlin.math.round(v * 100).toInt()}%
 
 /** Out, in, net, and how that compares with the same days of last month. */
 @Composable
-private fun MonthPulse(ins: InsightData) {
+private fun MonthPulse(ins: InsightData, monthlyBudget: Double?) {
     val m = moneyColors
     val base = ins.spendSameDaysLastMonth
     val diff = ins.spendThisMonth - base
+    val overBudget = monthlyBudget != null && ins.spendThisMonth > monthlyBudget
 
     InsightCard("This month", "day ${ins.dayOfMonth} of ${ins.daysThisMonth}") {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                money(ins.spendThisMonth),
+                if (monthlyBudget != null)
+                    "${money(ins.spendThisMonth)} / ${money(monthlyBudget)}"
+                else money(ins.spendThisMonth),
                 Modifier.weight(1f),
                 style = MaterialTheme.typography.headlineMedium,
-                color = m.negative,
+                color = when {
+                    monthlyBudget == null -> m.negative
+                    overBudget -> m.negative
+                    else -> m.positive
+                },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -346,9 +353,15 @@ private fun MonthPulse(ins: InsightData) {
         }
         Spacer(Modifier.height(4.dp))
         Footnote(
-            if (ins.hasLastMonth && base > 0)
-                "Against ${money(base)} by this day last month"
-            else "Money out so far"
+            when {
+                monthlyBudget != null && overBudget ->
+                    "${money(ins.spendThisMonth - monthlyBudget)} over your monthly budget"
+                monthlyBudget != null ->
+                    "${money(monthlyBudget - ins.spendThisMonth)} left of your monthly budget"
+                ins.hasLastMonth && base > 0 ->
+                    "Against ${money(base)} by this day last month"
+                else -> "Money out so far"
+            }
         )
 
         Spacer(Modifier.height(14.dp))

@@ -14,7 +14,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
@@ -191,17 +190,17 @@ private fun TxnRow(
     }
 }
 
-/** Payee/amount snapshot plus a frequency pick — every N months. */
+/** The custom picker's range: every 2 to 36 months, the presets already cover 1, 3 and 12. */
+/** Payee/amount snapshot plus a frequency pick — a preset, or every N months typed in directly. */
 @Composable
 private fun MarkSubscriptionDialog(t: Txn, onDismiss: () -> Unit, onConfirm: (Int) -> Unit) {
     var months by remember { mutableStateOf(1) }
+    var customOpen by remember { mutableStateOf(false) }
     var customText by remember { mutableStateOf("") }
     val presets = listOf(1 to "Monthly", 3 to "Quarterly", 12 to "Yearly")
-    val isCustom = presets.none { it.first == months }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Default.Autorenew, null) },
         title = { Text("Mark as a subscription?") },
         text = {
             Column {
@@ -215,35 +214,43 @@ private fun MarkSubscriptionDialog(t: Txn, onDismiss: () -> Unit, onConfirm: (In
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     presets.forEach { (n, label) ->
                         FilterChip(
-                            selected = months == n,
-                            onClick = { months = n; customText = "" },
+                            selected = !customOpen && months == n,
+                            onClick = { months = n; customOpen = false },
                             label = { Text(label) }
                         )
                     }
                     FilterChip(
-                        selected = isCustom,
-                        onClick = { months = customText.toIntOrNull()?.coerceAtLeast(1) ?: 2 },
-                        label = { Text("Custom") }
+                        selected = customOpen,
+                        onClick = { customOpen = true },
+                        label = { Text("Every _ months") }
                     )
                 }
-                if (isCustom) {
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = customText.ifEmpty { months.toString() },
-                        onValueChange = {
-                            customText = it
-                            it.toIntOrNull()?.let { n -> if (n > 0) months = n }
-                        },
-                        label = { Text("Every how many months") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                AnimatedVisibility(customOpen) {
+                    Column {
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = customText,
+                            onValueChange = { v ->
+                                // Whole positive numbers only: strip anything else as it's typed.
+                                val digits = v.filter { it.isDigit() }
+                                customText = digits
+                                digits.toIntOrNull()?.let { n -> if (n > 0) months = n }
+                            },
+                            label = { Text("Every how many months") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
         },
         confirmButton = {
-            Button(onClick = { onConfirm(months) }) { Text("Mark as subscription") }
+            val customValid = customText.toIntOrNull()?.let { it > 0 } ?: false
+            Button(
+                onClick = { onConfirm(months) },
+                enabled = !customOpen || customValid
+            ) { Text("Mark as subscription") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
