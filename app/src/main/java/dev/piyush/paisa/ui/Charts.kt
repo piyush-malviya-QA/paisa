@@ -19,9 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -43,50 +41,6 @@ import androidx.compose.ui.unit.dp
  * Every chart carries a spoken description, because a Canvas is silent to a
  * screen reader otherwise. Every chart survives empty input.
  */
-
-/** One bar per day. Used for the last thirty days of spending. */
-@Composable
-fun SparkBars(
-    values: List<Double>,
-    color: Color,
-    track: Color,
-    description: String,
-    modifier: Modifier = Modifier,
-    height: Dp = 60.dp
-) {
-    if (values.isEmpty()) return
-    val peak = values.maxOrNull() ?: 0.0
-    Canvas(
-        modifier
-            .fillMaxWidth()
-            .height(height)
-            .semantics { contentDescription = description }
-    ) {
-        val slot = size.width / values.size
-        val bar = maxOf(2f, slot - slot * 0.3f)
-        val radius = CornerRadius(bar / 2)
-        values.forEachIndexed { i, v ->
-            val x = i * slot + (slot - bar) / 2
-            val h =
-                if (peak <= 0.0) 0f
-                else (v / peak * size.height).toFloat().coerceAtLeast(if (v > 0) 2f else 0f)
-            drawRoundRect(
-                color = track,
-                topLeft = Offset(x, size.height - 2f),
-                size = Size(bar, 2f),
-                cornerRadius = radius
-            )
-            if (h > 0f) {
-                drawRoundRect(
-                    color = color,
-                    topLeft = Offset(x, size.height - h),
-                    size = Size(bar, h),
-                    cornerRadius = radius
-                )
-            }
-        }
-    }
-}
 
 /**
  * This month's running spend drawn over last month's. [span] is the number of
