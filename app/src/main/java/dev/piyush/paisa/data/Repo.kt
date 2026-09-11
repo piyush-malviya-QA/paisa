@@ -231,8 +231,17 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
         if (dao.logCount() > LOG_KEEP + LOG_SLACK) dao.trimLog()
         // A stored transaction may have just pushed spend over a budget the
         // user set. Both the SMS receiver and manual entry land here, so this
-        // is the one place that needs to check, rather than each caller.
-        if (result == 1) dev.piyush.paisa.notify.BudgetChecker.checkAndNotify(ctx, dao)
+        // is the one place that needs to check, rather than each caller. The
+        // transaction itself is already safely stored at this point, so a
+        // failure here (e.g. the notification manager) must never propagate
+        // out and take down the caller's coroutine along with it.
+        if (result == 1) {
+            try {
+                dev.piyush.paisa.notify.BudgetChecker.checkAndNotify(ctx, dao)
+            } catch (e: Exception) {
+                android.util.Log.w("PaisaRepo", "budget check failed", e)
+            }
+        }
         return result
     }
 

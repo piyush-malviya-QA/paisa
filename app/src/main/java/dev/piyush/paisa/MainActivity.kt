@@ -103,8 +103,13 @@ fun App() {
 
     // Requested lazily, when the user first asks a bank for a balance.
     val balancePerms = rememberBalancePermissionRequest()
-    // Requested lazily, the first time the user sets a budget above zero.
+    // Also used lazily as a fallback if the app-open ask below was somehow
+    // skipped, but budgets no longer wait on that to fire the first alert.
     val notifPerms = rememberNotificationPermissionRequest()
+    // Asked once, right after SMS access is granted, so a budget set later
+    // never has its very first over-budget alert swallowed by a missing
+    // permission the app only just realised it needed.
+    LaunchedEffect(Unit) { notifPerms {} }
 
     val ui by vm.ui.collectAsState()
     val msg by vm.scanMsg.collectAsState()
