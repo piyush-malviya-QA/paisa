@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -28,6 +29,12 @@ import dev.piyush.paisa.security.AppLock
 import dev.piyush.paisa.ui.*
 
 private data class Tab(val label: String, val icon: ImageVector, val selected: ImageVector)
+
+/** A screen pushed on top of the Setup tab, reached from an entry-point row there. */
+private enum class SetupSub(val title: String) {
+    ACCOUNTS("Manage accounts"),
+    MESSAGE_LOG("Message log")
+}
 
 /**
  * A FragmentActivity rather than a ComponentActivity, because the system
@@ -96,6 +103,7 @@ fun App() {
     val ui by vm.ui.collectAsState()
     val msg by vm.scanMsg.collectAsState()
     var tab by remember { mutableStateOf(0) }
+    var setupSub by remember { mutableStateOf<SetupSub?>(null) }
     val snackbar = remember { SnackbarHostState() }
 
     // First run: if there is nothing yet, read the inbox automatically.
@@ -120,9 +128,20 @@ fun App() {
             TopAppBar(
                 title = {
                     Text(
-                        if (tab == 0) "Paisa" else tabs[tab].label,
+                        when {
+                            tab == 4 && setupSub != null -> setupSub!!.title
+                            tab == 0 -> "Paisa"
+                            else -> tabs[tab].label
+                        },
                         style = MaterialTheme.typography.titleLarge
                     )
+                },
+                navigationIcon = {
+                    if (tab == 4 && setupSub != null) {
+                        IconButton(onClick = { setupSub = null }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+                        }
+                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
@@ -140,7 +159,7 @@ fun App() {
                     val selected = tab == i
                     NavigationBarItem(
                         selected = selected,
-                        onClick = { tab = i },
+                        onClick = { if (tab != i) setupSub = null; tab = i },
                         icon = {
                             val icon = if (selected) t.selected else t.icon
                             if (i == 3 && ui.reviewCount > 0)
@@ -161,7 +180,15 @@ fun App() {
                 1 -> AccountsScreen(vm, ui, balancePerms)
                 2 -> TxnScreen(vm, ui)
                 3 -> ReviewScreen(vm, ui)
-                else -> SetupScreen(vm, ui, balancePerms) { vm.discover() }
+                else -> when (setupSub) {
+                    SetupSub.ACCOUNTS -> ManageAccountsScreen(vm, ui)
+                    SetupSub.MESSAGE_LOG -> MessageLogScreen(vm)
+                    null -> SetupScreen(
+                        vm, ui, balancePerms,
+                        onOpenAccounts = { setupSub = SetupSub.ACCOUNTS },
+                        onOpenMessageLog = { setupSub = SetupSub.MESSAGE_LOG }
+                    ) { vm.discover() }
+                }
             }
         }
     }
