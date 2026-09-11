@@ -55,6 +55,9 @@ for tag, b in R.BANK_TAGS:
     w('        "%s" to "%s",' % (tag, b))
 w('    )\n')
 
+w('    /** The banks this parser recognises, offered when adding an account by hand. */')
+w('    val knownBanks: List<String> = bankTags.map { it.second }.distinct().sorted()\n')
+
 w('''    fun bankOf(sender: String?): String? {
         val s = (sender ?: "").uppercase()
         for ((tag, b) in bankTags) if (s.contains(tag)) return b

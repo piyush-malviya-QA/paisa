@@ -101,6 +101,39 @@ class ParserTest {
     }
 
     @Test
+    fun kotakUpiOutCapturesMultiWordPartyWithSlashAc() {
+        val p = Parser.parse("VM-KOTAKB-S",
+            "Sent Rs.39766.00 from Kotak Bank A/c X0068 to HDFC ERGO GIC OTHER  on 10-09-26. UPI Ref 618747273122. Not done by you? Tap https://kotak.bank.in/KBANKT/Fraud")!!
+        assertEquals("KOTAK_UPI_OUT", p.ruleId)
+        assertEquals(Kind.DEBIT, p.kind)
+        assertEquals("0068", p.last4)
+        assertEquals(39766.00, p.amount!!, 0.001)
+        assertEquals("HDFC ERGO GIC OTHER", p.party)
+    }
+
+    @Test
+    fun kotakUpiOutCapturesShortPartyName() {
+        val p = Parser.parse("VM-KOTAKB-S",
+            "Sent Rs.25.00 from Kotak Bank A/c X0068 to Aaryan Traders on 05-09-26. UPI Ref 475108566060. Not done by you? Tap https://kotak.bank.in/KBANKT/Fraud")!!
+        assertEquals("KOTAK_UPI_OUT", p.ruleId)
+        assertEquals(Kind.DEBIT, p.kind)
+        assertEquals("0068", p.last4)
+        assertEquals(25.00, p.amount!!, 0.001)
+        assertEquals("Aaryan Traders", p.party)
+    }
+
+    @Test
+    fun hdfcCreditCardSpendIsRead() {
+        val p = Parser.parse("JD-HDFCBK-S",
+            "Spent Rs.513.98 On HDFC Bank Card 9166 At WWWBIGBASKETCOM On 2026-09-11:09:11:11.Not You? To Block+Reissue Call 18002586161/SMS BLOCK CC 9166 to 7308080808")!!
+        assertEquals("HDFC_CC_SPEND", p.ruleId)
+        assertEquals(Kind.CARD_SPEND, p.kind)
+        assertEquals("9166", p.last4)
+        assertEquals(513.98, p.amount!!, 0.001)
+        assertEquals("WWWBIGBASKETCOM", p.party)
+    }
+
+    @Test
     fun genericFallbackCatchesAnUnseenFormat() {
         // Wording no rule has ever seen. The app must still get it right.
         val p = Parser.parse("VM-KOTAKB-S",
