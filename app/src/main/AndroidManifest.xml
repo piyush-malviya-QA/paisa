@@ -9,6 +9,9 @@
     <!-- Unlocks the app. Stated here as well as by the library, so the app's own
          manifest says plainly what it uses. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- Local-only notification: over-budget alerts. Requested lazily, the
+         first time the user sets a budget, not up front. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- No INTERNET permission on purpose. Data can never leave this phone. -->
 
     <application
@@ -84,5 +87,12 @@
             android:name=".widget.AccountsRemoteViewsService"
             android:exported="false"
             android:permission="android.permission.BIND_REMOTEVIEWS" />
+
+        <!-- Internal only: fired by AlarmManager to re-mask a tap-to-reveal
+             widget once its 1-minute window closes. Not reachable from any
+             intent-filter, so no other app can trigger it. -->
+        <receiver
+            android:name=".widget.WidgetTickReceiver"
+            android:exported="false" />
     </application>
 </manifest>

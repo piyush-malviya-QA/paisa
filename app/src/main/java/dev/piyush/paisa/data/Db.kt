@@ -108,6 +108,41 @@ data class Learned(
     val accountId: String
 )
 
+/**
+ * A transaction the user explicitly marked as a subscription. `payee` and
+ * `amount` are a snapshot from the moment it was marked, so a later rename or
+ * a differently priced renewal does not retitle history.
+ */
+@Entity(
+    tableName = "subscriptions",
+    indices = [Index(value = ["txnId"], unique = true)]
+)
+data class Subscription(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val txnId: Long,
+    val payee: String,
+    val amount: Double,
+    val intervalMonths: Int,             // 1 = monthly, 3 = quarterly, 12 = yearly, or any custom N
+    val startTs: Long,
+    val active: Boolean = true,
+    val createdTs: Long
+)
+
+const val BUDGET_WEEKLY = "WEEKLY"
+const val BUDGET_MONTHLY = "MONTHLY"
+
+/**
+ * One row per period type. [notifiedAt] is the last time an over-budget
+ * notification fired for the *current* period, so a burst of transactions
+ * triggers at most one notification instead of one per transaction.
+ */
+@Entity(tableName = "budgets")
+data class Budget(
+    @PrimaryKey val period: String,
+    val amount: Double,
+    val notifiedAt: Long? = null
+)
+
 @Dao
 interface PaisaDao {
     // accounts
@@ -177,7 +212,6 @@ interface PaisaDao {
     suspend fun bankCommand(b: String): BankCommand?
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun seedCommand(c: BankCommand)
-    @Update suspend fun updateCommand(c: BankCommand)
 
     // balance requests
     @Insert suspend fun addRequest(r: BalanceRequest): Long
@@ -192,14 +226,34 @@ interface PaisaDao {
     // how many transactions each account has, used to pick a bank's main account
     @Query("SELECT accountId AS id, COUNT(*) AS n FROM txns WHERE accountId IS NOT NULL AND excluded = 0 GROUP BY accountId")
     suspend fun txnCounts(): List<AccountCount>
+
+    // subscriptions
+    @Insert suspend fun addSubscription(s: Subscription): Long
+    @Update suspend fun updateSubscription(s: Subscription)
+    @Query("SELECT * FROM subscriptions WHERE active = 1 ORDER BY amount DESC")
+    fun subscriptions(): Flow<List<Subscription>>
+    @Query("SELECT * FROM subscriptions WHERE active = 0 ORDER BY amount DESC")
+    fun inactiveSubscriptions(): Flow<List<Subscription>>
+    @Query("SELECT * FROM subscriptions WHERE txnId = :txnId LIMIT 1")
+    suspend fun subscriptionForTxn(txnId: Long): Subscription?
+    @Query("UPDATE subscriptions SET active = 0 WHERE id = :id")
+    suspend fun cancelSubscription(id: Long)
+    @Query("UPDATE subscriptions SET active = 1 WHERE id = :id")
+    suspend fun reactivateSubscription(id: Long)
+
+    // budgets
+    @Query("SELECT * FROM budgets") fun budgets(): Flow<List<Budget>>
+    @Query("SELECT * FROM budgets WHERE period = :p") suspend fun budget(p: String): Budget?
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putBudget(b: Budget)
 }
 
 data class AccountCount(val id: String, val n: Int)
 
 @Database(
     entities = [Account::class, Txn::class, ManualAnchor::class, Learned::class,
-        Setting::class, BankCommand::class, BalanceRequest::class, RawLog::class],
-    version = 4, exportSchema = true
+        Setting::class, BankCommand::class, BalanceRequest::class, RawLog::class,
+        Subscription::class, Budget::class],
+    version = 6, exportSchema = true
 )
 abstract class PaisaDb : RoomDatabase() {
     abstract fun dao(): PaisaDao
@@ -231,19 +285,51 @@ abstract class PaisaDb : RoomDatabase() {
         }
 
         /**
-         * Real migrations, one per version step, oldest first.
-         *
-         * Empty today because the schema has not moved since encryption landed
-         * at version 4. The next time an @Entity changes, bump the version and
-         * add a MIGRATION_4_5 here. The builder below no longer wipes the
-         * database on a missing step: an unmigrated upgrade throws on open, in
-         * testing, instead of silently deleting every transaction, anchor and
-         * user correction on a real phone.
+         * Real migrations, one per version step, oldest first. The builder below
+         * no longer wipes the database on a missing step: an unmigrated upgrade
+         * throws on open, in testing, instead of silently deleting every
+         * transaction, anchor and user correction on a real phone.
          *
          * Schemas are exported to app/schemas so each version step can be
          * diffed in review.
          */
-        val MIGRATIONS: Array<Migration> = arrayOf()
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS subscriptions (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        txnId INTEGER NOT NULL,
+                        payee TEXT NOT NULL,
+                        amount REAL NOT NULL,
+                        intervalMonths INTEGER NOT NULL,
+                        startTs INTEGER NOT NULL,
+                        active INTEGER NOT NULL DEFAULT 1,
+                        createdTs INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_subscriptions_txnId ON subscriptions(txnId)"
+                )
+            }
+        }
+
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS budgets (
+                        period TEXT NOT NULL PRIMARY KEY,
+                        amount REAL NOT NULL,
+                        notifiedAt INTEGER
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_4_5, MIGRATION_5_6)
 
         @Volatile private var instance: PaisaDb? = null
 

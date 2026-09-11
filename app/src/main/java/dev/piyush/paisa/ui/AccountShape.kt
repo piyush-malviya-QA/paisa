@@ -95,18 +95,3 @@ internal data class AccountDraft(
         )
     }
 }
-
-/** One bank's balance enquiry code, while it is being changed. */
-internal data class CommandDraft(val body: String, val to: String, val call: String) {
-    val problem: String?
-        get() = when {
-            body.isBlank() -> "The message to send cannot be empty."
-            to.isBlank() -> "The number to send it to cannot be empty."
-            call.isBlank() -> "The missed call number cannot be empty."
-            else -> null
-        }
-
-    companion object {
-        fun of(c: BankCommand) = CommandDraft(c.smsBody, c.smsTo, c.callNumber)
-    }
-}

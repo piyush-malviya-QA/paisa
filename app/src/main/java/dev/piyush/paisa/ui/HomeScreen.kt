@@ -52,7 +52,7 @@ import java.util.*
  *
  * Every section below hides itself until it has enough data to be honest. On a
  * fresh install only the payee and cash flow sections can say anything, so only
- * those appear, and [UnlocksCard] says what arrives later.
+ * those appear; the rest fill in as more months of history arrive.
  */
 @Composable
 fun HomeScreen(ui: UiState, onGoReview: () -> Unit) {
@@ -72,24 +72,19 @@ fun HomeScreen(ui: UiState, onGoReview: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item { HeroBalance(ui) }
+        if (ui.cards.isNotEmpty()) item { CardOutstandingCard(ui) }
         if (ui.reviewCount > 0) item { ReviewBanner(ui.reviewCount, onGoReview) }
 
-        if (!ins.hasData) {
-            item { WaitingCard() }
-            item { Spacer(Modifier.height(72.dp)) }
-            return@LazyColumn
+        if (ins.hasData) {
+            item { MonthPulse(ins) }
+            if (ins.hasLastMonth) item { TrendCard(ins) }
+            if (ins.topPayees.isNotEmpty()) item { TopPayeesCard(ins) }
+            if (ins.hasLastMonth && ins.movers.isNotEmpty()) item { MoversCard(ins) }
+            if (ins.repeats.isNotEmpty()) item { RepeatsCard(ins) }
+            if (ins.topSources.isNotEmpty()) item { SourcesCard(ins) }
+            if (ins.months.size >= 2) item { MonthsCard(ins) }
+            if (ins.newPayees.isNotEmpty() && ins.monthsWithData >= 2) item { NewPayeesCard(ins) }
         }
-
-        item { MonthPulse(ins) }
-        if (ins.hasLastMonth) item { TrendCard(ins) }
-        if (ins.topPayees.isNotEmpty()) item { TopPayeesCard(ins) }
-        if (ins.hasLastMonth && ins.movers.isNotEmpty()) item { MoversCard(ins) }
-        if (ins.repeats.isNotEmpty()) item { RepeatsCard(ins) }
-        if (ins.peopleTotal > 0 || ins.merchantTotal > 0) item { PeopleShopsCard(ins) }
-        if (ins.topSources.isNotEmpty()) item { SourcesCard(ins) }
-        if (ins.months.size >= 2) item { MonthsCard(ins) }
-        if (ins.newPayees.isNotEmpty() && ins.monthsWithData >= 2) item { NewPayeesCard(ins) }
-        UnlocksLine(ins)?.let { line -> item { UnlocksCard(line) } }
         item { Spacer(Modifier.height(72.dp)) }
     }
 }
@@ -121,7 +116,7 @@ fun HeroBalance(ui: UiState) {
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    money(ui.totalInBanks),
+                    maskedMoney(ui.totalInBanks),
                     style = MaterialTheme.typography.displaySmall,
                     color = cs.onPrimaryContainer,
                     maxLines = 1,
@@ -185,7 +180,7 @@ fun HeroBalance(ui: UiState) {
                                 Spacer(Modifier.width(8.dp))
                                 Column(horizontalAlignment = Alignment.End) {
                                     Text(
-                                        money(s.balance),
+                                        maskedMoney(s.balance),
                                         style = MaterialTheme.typography.titleSmall
                                             .copy(fontFeatureSettings = "tnum"),
                                         fontWeight = FontWeight.SemiBold,
@@ -205,6 +200,43 @@ fun HeroBalance(ui: UiState) {
                     }
                 }
             }
+        }
+    }
+}
+
+/** What's owed on credit cards, kept separate from the bank total above. */
+@Composable
+fun CardOutstandingCard(ui: UiState) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = cs.surfaceContainerLow
+    ) {
+        Row(
+            Modifier.padding(16.dp).fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Default.CreditCard, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Card outstanding",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = cs.onSurfaceVariant
+                )
+                Text(
+                    "Across ${ui.cards.size} " + if (ui.cards.size == 1) "card" else "cards",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant.copy(alpha = 0.75f)
+                )
+            }
+            Text(
+                maskedMoney(ui.totalCardOutstanding),
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.SemiBold,
+                color = cs.onSurface
+            )
         }
     }
 }
@@ -285,15 +317,6 @@ private fun Footnote(text: String) {
 }
 
 private fun percent(v: Double): String = "${kotlin.math.round(v * 100).toInt()}%"
-
-@Composable
-private fun WaitingCard() {
-    InsightCard("Home") {
-        Text("Waiting for the first bank message.", style = MaterialTheme.typography.bodyMedium)
-        Spacer(Modifier.height(4.dp))
-        Footnote("Spending, payees and month against month all fill in as messages arrive.")
-    }
-}
 
 /** Out, in, net, and how that compares with the same days of last month. */
 @Composable
@@ -561,45 +584,6 @@ private fun RepeatsCard(ins: InsightData) {
     }
 }
 
-/** Money sent to a person against money paid to a shop. */
-@Composable
-private fun PeopleShopsCard(ins: InsightData) {
-    val cs = MaterialTheme.colorScheme
-    val whole = ins.peopleTotal + ins.merchantTotal
-    InsightCard("People and shops", "this month") {
-        SplitBar(
-            segments = listOf(
-                (if (whole > 0) (ins.peopleTotal / whole).toFloat() else 0f) to cs.tertiary,
-                (if (whole > 0) (ins.merchantTotal / whole).toFloat() else 0f) to cs.primary
-            ),
-            track = cs.surfaceContainerHigh,
-            description = "Sent to people ${money(ins.peopleTotal)}. " +
-                    "Paid to shops ${money(ins.merchantTotal)}."
-        )
-        Spacer(Modifier.height(12.dp))
-        Row {
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Person, null, Modifier.size(15.dp), tint = cs.tertiary)
-                    Spacer(Modifier.width(5.dp))
-                    Footnote("Sent to people")
-                }
-                Text(money(ins.peopleTotal), style = numberStyle, color = cs.tertiary)
-            }
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Storefront, null, Modifier.size(15.dp), tint = cs.primary)
-                    Spacer(Modifier.width(5.dp))
-                    Footnote("Paid to shops")
-                }
-                Text(money(ins.merchantTotal), style = numberStyle, color = cs.primary)
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-        Footnote("A UPI handle or a phone number counts as a person.")
-    }
-}
-
 /** Where money came in from this month. */
 @Composable
 private fun SourcesCard(ins: InsightData) {
@@ -659,42 +643,3 @@ private fun NewPayeesCard(ins: InsightData) {
     }
 }
 
-/**
- * What the home screen cannot show yet, and when it can. Better to say so than
- * to draw a chart from two days of data.
- */
-private fun UnlocksLine(ins: InsightData): String? {
-    val waiting = buildList {
-        if (!ins.hasLastMonth) add("month against month")
-        if (ins.repeats.isEmpty() && ins.monthsWithData < 3) add("repeat payments")
-        if (ins.months.size < 2) add("month by month")
-    }
-    if (waiting.isEmpty()) return null
-    val what = when (waiting.size) {
-        1 -> waiting[0]
-        2 -> "${waiting[0]} and ${waiting[1]}"
-        else -> waiting.dropLast(1).joinToString(", ") + " and " + waiting.last()
-    }
-    val watched = if (ins.daysOfHistory == 1) "1 day" else "${ins.daysOfHistory} days"
-    return "Still collecting: $what. Paisa has been watching for $watched, and it " +
-            "keeps only what arrives from now on, so these fill in as the months pass."
-}
-
-@Composable
-private fun UnlocksCard(line: String) {
-    Surface(
-        Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainer
-    ) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                Icons.Default.Schedule, null,
-                Modifier.size(18.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.width(12.dp))
-            Footnote(line)
-        }
-    }
-}

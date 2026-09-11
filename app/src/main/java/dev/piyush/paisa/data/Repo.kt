@@ -229,6 +229,10 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
         // whole table, so it runs only once the log has grown a slack of 50 past
         // the cap rather than on every single message.
         if (dao.logCount() > LOG_KEEP + LOG_SLACK) dao.trimLog()
+        // A stored transaction may have just pushed spend over a budget the
+        // user set. Both the SMS receiver and manual entry land here, so this
+        // is the one place that needs to check, rather than each caller.
+        if (result == 1) dev.piyush.paisa.notify.BudgetChecker.checkAndNotify(ctx, dao)
         return result
     }
 
@@ -314,14 +318,6 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
         "UCO" -> BankCommand("UCO", "56161", "UCOBAL", "09278792787")
         "AXIS" -> BankCommand("AXIS", "56161600", "BAL", "18004195959")
         else -> null
-    }
-
-    /** Overwrites saved codes with the current defaults. Used by "Reset codes". */
-    suspend fun resetCommands() {
-        for (b in dao.accountsNow().map { it.bank }.distinct()) {
-            val d = defaultsFor(b) ?: continue
-            if (dao.bankCommand(b) == null) dao.seedCommand(d) else dao.updateCommand(d)
-        }
     }
 
     suspend fun seedCommandsFor(bank: String) {

@@ -25,6 +25,7 @@ object AppLock {
 
     private const val LOCK_PREFS = "paisa_lock"
     private const val KEY_RELOCK_GRACE = "relockGraceMs"
+    private const val KEY_AMOUNTS_VISIBLE = "amountsVisible"
 
     /** The re-lock delays offered in Setup. Immediate is the default. */
     val RELOCK_GRACE_CHOICES = listOf(0L, 10_000L, 30_000L)
@@ -86,6 +87,17 @@ object AppLock {
     fun setRelockGrace(ctx: Context, ms: Long) {
         lockPrefs(ctx).edit().putLong(KEY_RELOCK_GRACE, ms).apply()
         policy.relockGraceMs = ms
+    }
+
+    /**
+     * Whether Home/Accounts show real figures or the dot mask. Behind the PIN
+     * lock already, so this is a convenience toggle, not a security boundary.
+     */
+    fun amountsVisible(ctx: Context): Boolean =
+        lockPrefs(ctx).getBoolean(KEY_AMOUNTS_VISIBLE, true)
+
+    fun setAmountsVisible(ctx: Context, visible: Boolean) {
+        lockPrefs(ctx).edit().putBoolean(KEY_AMOUNTS_VISIBLE, visible).apply()
     }
 
     private fun lockPrefs(ctx: Context) =

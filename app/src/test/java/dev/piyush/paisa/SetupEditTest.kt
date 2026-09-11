@@ -134,23 +134,4 @@ class SetupEditTest {
     fun aLimitThatIsNotANumberBlocksSave() {
         assertNotNull(AccountDraft("Regalia", Shape.CREDIT, "fifty thousand", null, false).problem(true))
     }
-
-    // ------------------------------------------------------------ balance codes
-
-    @Test
-    fun aCodeDraftOpensOnWhatIsStoredAndSavesClean() {
-        val c = BankCommand("HDFC", "5676712", "BAL", "18002703333")
-        val d = CommandDraft.of(c)
-        assertEquals("BAL", d.body)
-        assertEquals("5676712", d.to)
-        assertEquals("18002703333", d.call)
-        assertNull(d.problem)
-    }
-
-    @Test
-    fun anEmptyCodeFieldBlocksSave() {
-        assertNotNull(CommandDraft("", "5676712", "1800").problem)
-        assertNotNull(CommandDraft("BAL", " ", "1800").problem)
-        assertNotNull(CommandDraft("BAL", "5676712", "").problem)
-    }
 }

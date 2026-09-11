@@ -54,6 +54,7 @@ import kotlinx.coroutines.flow.flowOn
 private data class WidgetData(
     val total: Double,
     val anyUnknown: Boolean,
+    val showReal: Boolean,
     val accounts: List<WidgetAccount>
 )
 
@@ -66,13 +67,21 @@ private data class WidgetAccount(
 
 /**
  * The home screen sits in front of the app lock, and a phone is often handed
- * over already unlocked, so the widget never prints an actual figure. It shows
- * which accounts exist and whether each one's balance is settled, estimated or
- * missing; the numbers themselves are behind the lock, one tap away.
+ * over already unlocked, so by default the widget never prints an actual
+ * figure — it shows which accounts exist and whether each one's balance is
+ * settled, estimated or missing, with the numbers themselves one tap away
+ * behind the lock. Tapping the eye icon reveals them for a minute
+ * ([widgetShouldShowReal]); a user who has separately opted in to the
+ * persistent "always show" switch (warned once, in the Security screen)
+ * sees them all the time instead.
  */
 private const val MASK = "••••"
 
-private fun rupees(v: Double?): String = if (v == null) "--" else MASK
+private fun rupees(v: Double?, showReal: Boolean): String = when {
+    v == null -> "--"
+    showReal -> dev.piyush.paisa.ui.money(v)
+    else -> MASK
+}
 
 /**
  * The rollup as a stream, so the composition re-reads it rather than replaying a
@@ -86,6 +95,7 @@ private fun dataFlow(context: Context): Flow<WidgetData> {
         WidgetData(
             total = p.totalInBanks,
             anyUnknown = p.anyBankUnknown,
+            showReal = widgetShouldShowReal(context),
             accounts = p.banks.map {
                 WidgetAccount(it.account.id, it.account.name, it.snap.balance, it.snap.status)
             }
@@ -156,7 +166,7 @@ class BalanceWidget : GlanceAppWidget() {
                     )
                     Spacer(GlanceModifier.height(2.dp))
                     Text(
-                        rupees(data.total),
+                        rupees(data.total, data.showReal),
                         style = TextStyle(
                             color = GlanceTheme.colors.onSurface,
                             fontSize = if (compact) 26.sp else 30.sp,
@@ -173,6 +183,24 @@ class BalanceWidget : GlanceAppWidget() {
                         maxLines = 1
                     )
                 }
+                Box(
+                    GlanceModifier
+                        .size(36.dp)
+                        .cornerRadius(18.dp)
+                        .background(GlanceTheme.colors.secondaryContainer)
+                        .clickable(actionRunCallback<RevealAction>()),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        provider = ImageProvider(R.drawable.ic_widget_reveal),
+                        contentDescription = "Show amount for 1 minute",
+                        modifier = GlanceModifier.size(18.dp),
+                        colorFilter = androidx.glance.ColorFilter.tint(
+                            GlanceTheme.colors.onSecondaryContainer
+                        )
+                    )
+                }
+                Spacer(GlanceModifier.width(8.dp))
                 Box(
                     GlanceModifier
                         .size(36.dp)
@@ -220,7 +248,7 @@ class BalanceWidget : GlanceAppWidget() {
                 Spacer(GlanceModifier.height(12.dp))
                 LazyColumn(GlanceModifier.fillMaxSize()) {
                     items(data.accounts, itemId = { it.id.hashCode().toLong() }) { a ->
-                        AccountLine(a)
+                        AccountLine(a, data.showReal)
                     }
                 }
             }
@@ -228,7 +256,7 @@ class BalanceWidget : GlanceAppWidget() {
     }
 
     @Composable
-    private fun AccountLine(a: WidgetAccount) {
+    private fun AccountLine(a: WidgetAccount, showReal: Boolean) {
         Row(
             GlanceModifier.fillMaxWidth().padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -255,7 +283,7 @@ class BalanceWidget : GlanceAppWidget() {
             )
             Spacer(GlanceModifier.width(8.dp))
             Text(
-                rupees(a.balance),
+                rupees(a.balance, showReal),
                 style = TextStyle(
                     color = GlanceTheme.colors.onSurface,
                     fontSize = 13.sp,
@@ -275,5 +303,16 @@ class RefreshAction : ActionCallback {
         parameters: androidx.glance.action.ActionParameters
     ) {
         BalanceWidget().update(context, glanceId)
+    }
+}
+
+/** Opens a 1-minute reveal window and redraws both widgets to show it. */
+class RevealAction : ActionCallback {
+    override suspend fun onAction(
+        context: Context,
+        glanceId: GlanceId,
+        parameters: androidx.glance.action.ActionParameters
+    ) {
+        revealWidgets(context)
     }
 }

@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 private const val ACTION_REFRESH = "dev.piyush.paisa.widget.ACTION_REFRESH"
+private const val ACTION_REVEAL = "dev.piyush.paisa.widget.ACTION_REVEAL"
 const val EXTRA_LEVEL = "level"
 
 /**
@@ -50,10 +51,22 @@ class AccountsWidgetProvider : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        if (intent.action == ACTION_REFRESH) {
-            val mgr = AppWidgetManager.getInstance(context)
-            val ids = mgr.getAppWidgetIds(ComponentName(context, AccountsWidgetProvider::class.java))
-            refreshAll(context, mgr, ids)
+        when (intent.action) {
+            ACTION_REFRESH -> {
+                val mgr = AppWidgetManager.getInstance(context)
+                val ids = mgr.getAppWidgetIds(ComponentName(context, AccountsWidgetProvider::class.java))
+                refreshAll(context, mgr, ids)
+            }
+            ACTION_REVEAL -> {
+                val pending = goAsync()
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        revealWidgets(context)
+                    } finally {
+                        pending.finish()
+                    }
+                }
+            }
         }
     }
 
@@ -78,10 +91,15 @@ class AccountsWidgetProvider : AppWidgetProvider() {
         val views = RemoteViews(context.packageName, R.layout.widget_accounts)
 
         if (level == WidgetLevel.FULL) {
-            // Masked like every other figure on the widget. No portfolio read
-            // here just to blank it out.
             views.setViewVisibility(R.id.networth_row, View.VISIBLE)
-            views.setTextViewText(R.id.networth_value, WIDGET_MASK)
+            if (widgetShouldShowReal(context)) {
+                val p = loadPortfolio(context)
+                views.setTextViewText(R.id.networth_value, dev.piyush.paisa.ui.money(p.totalInBanks))
+            } else {
+                // Masked like every other figure on the widget. No portfolio read
+                // here just to blank it out.
+                views.setTextViewText(R.id.networth_value, WIDGET_MASK)
+            }
         } else {
             views.setViewVisibility(R.id.networth_row, View.GONE)
         }
@@ -108,6 +126,13 @@ class AccountsWidgetProvider : AppWidgetProvider() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         views.setOnClickPendingIntent(R.id.refresh_btn, refreshPending)
+
+        val revealIntent = Intent(context, AccountsWidgetProvider::class.java).setAction(ACTION_REVEAL)
+        val revealPending = PendingIntent.getBroadcast(
+            context, id + 1_000_000, revealIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        views.setOnClickPendingIntent(R.id.reveal_btn, revealPending)
 
         mgr.updateAppWidget(id, views)
         mgr.notifyAppWidgetViewDataChanged(id, R.id.accounts_list)

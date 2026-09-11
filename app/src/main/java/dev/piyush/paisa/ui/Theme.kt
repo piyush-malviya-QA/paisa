@@ -10,6 +10,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -129,6 +130,14 @@ val LocalMoneyColors = staticCompositionLocalOf { LightMoney }
 /** Shorthand so screens can write `moneyColors.positive`. */
 val moneyColors: MoneyColors
     @Composable @ReadOnlyComposable get() = LocalMoneyColors.current
+
+/**
+ * Whether Home/Accounts show real figures right now. Toggled from the top bar
+ * and persisted via [dev.piyush.paisa.security.AppLock.setAmountsVisible] —
+ * already behind the PIN lock, so this is a glance-proofing convenience, not
+ * a second security boundary.
+ */
+val LocalAmountsVisible = compositionLocalOf { true }
 
 private val PaisaShapes = Shapes(
     extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),

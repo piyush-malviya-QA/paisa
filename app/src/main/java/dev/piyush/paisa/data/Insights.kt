@@ -90,6 +90,21 @@ object Insights {
     /** The app's one definition of money going out. */
     fun isSpend(kind: String): Boolean = kind == "DEBIT" || kind == "CARD_SPEND"
 
+    /**
+     * Money spent from [fromTs] to now: needs-review rows and credit card bill
+     * payments excluded, same as the home screen's own month figure. Shared so
+     * the budget check running off the UI thread in [Repo.ingest] never
+     * disagrees with what the app shows.
+     */
+    fun spendInPeriod(txns: List<Txn>, accounts: List<Account>, fromTs: Long): Double {
+        val real = txns.filter { !it.needsReview }
+        val bills = cardBillIds(real, accounts)
+        val spent = real
+            .filter { it.ts >= fromTs && it.amount != null && isSpend(it.kind) && it.id !in bills }
+            .sumOf { it.amount ?: 0.0 }
+        return Balance.round2(spent)
+    }
+
     /** Money arriving. A card payment or refund is an internal move, not income. */
     fun isIncome(kind: String): Boolean = kind == "CREDIT"
 
@@ -112,6 +127,12 @@ object Insights {
 
     fun monthStart(ts: Long): Long = cal(startOfDay(ts))
         .apply { set(Calendar.DAY_OF_MONTH, 1) }.timeInMillis
+
+    /** Monday, so "this week" lines up with how a pay cycle or a bill week is usually meant. */
+    fun weekStart(ts: Long): Long = cal(startOfDay(ts)).apply {
+        firstDayOfWeek = Calendar.MONDAY
+        while (get(Calendar.DAY_OF_WEEK) != Calendar.MONDAY) add(Calendar.DAY_OF_MONTH, -1)
+    }.timeInMillis
 
     fun addMonths(monthStartTs: Long, n: Int): Long =
         cal(monthStartTs).apply { add(Calendar.MONTH, n) }.timeInMillis
