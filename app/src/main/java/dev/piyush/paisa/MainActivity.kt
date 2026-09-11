@@ -33,7 +33,10 @@ private data class Tab(val label: String, val icon: ImageVector, val selected: I
 /** A screen pushed on top of the Setup tab, reached from an entry-point row there. */
 private enum class SetupSub(val title: String) {
     ACCOUNTS("Manage accounts"),
-    MESSAGE_LOG("Message log")
+    MESSAGE_LOG("Message log"),
+    SECURITY("Security"),
+    SUBSCRIPTIONS("Subscriptions"),
+    BUDGETS("Budgets")
 }
 
 /**
@@ -105,6 +108,7 @@ fun App() {
     var tab by remember { mutableStateOf(0) }
     var setupSub by remember { mutableStateOf<SetupSub?>(null) }
     val snackbar = remember { SnackbarHostState() }
+    var amountsVisible by remember { mutableStateOf(AppLock.amountsVisible(ctx)) }
 
     // First run: if there is nothing yet, read the inbox automatically.
     LaunchedEffect(ui.loading) {
@@ -143,6 +147,20 @@ fun App() {
                         }
                     }
                 },
+                actions = {
+                    if (tab == 0 || tab == 1) {
+                        IconButton(onClick = {
+                            amountsVisible = !amountsVisible
+                            AppLock.setAmountsVisible(ctx, amountsVisible)
+                        }) {
+                            Icon(
+                                if (amountsVisible) Icons.Default.Visibility
+                                else Icons.Default.VisibilityOff,
+                                if (amountsVisible) "Hide amounts" else "Show amounts"
+                            )
+                        }
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
                     titleContentColor = MaterialTheme.colorScheme.onSurface
@@ -174,20 +192,28 @@ fun App() {
             }
         }
     ) { pad ->
-        Box(Modifier.padding(pad)) {
-            when (tab) {
-                0 -> HomeScreen(ui) { tab = 3 }
-                1 -> AccountsScreen(vm, ui, balancePerms)
-                2 -> TxnScreen(vm, ui)
-                3 -> ReviewScreen(vm, ui)
-                else -> when (setupSub) {
-                    SetupSub.ACCOUNTS -> ManageAccountsScreen(vm, ui)
-                    SetupSub.MESSAGE_LOG -> MessageLogScreen(vm)
-                    null -> SetupScreen(
-                        vm, ui, balancePerms,
-                        onOpenAccounts = { setupSub = SetupSub.ACCOUNTS },
-                        onOpenMessageLog = { setupSub = SetupSub.MESSAGE_LOG }
-                    ) { vm.discover() }
+        CompositionLocalProvider(LocalAmountsVisible provides amountsVisible) {
+            Box(Modifier.padding(pad)) {
+                when (tab) {
+                    0 -> HomeScreen(ui) { tab = 3 }
+                    1 -> AccountsScreen(vm, ui, balancePerms)
+                    2 -> TxnScreen(vm, ui)
+                    3 -> ReviewScreen(vm, ui)
+                    else -> when (setupSub) {
+                        SetupSub.ACCOUNTS -> ManageAccountsScreen(vm, ui)
+                        SetupSub.MESSAGE_LOG -> MessageLogScreen(vm)
+                        SetupSub.SECURITY -> SecurityScreen(vm, ui)
+                        SetupSub.SUBSCRIPTIONS -> SubscriptionsScreen(vm, ui)
+                        SetupSub.BUDGETS -> BudgetScreen(vm, ui)
+                        null -> SetupScreen(
+                            vm, ui,
+                            onOpenAccounts = { setupSub = SetupSub.ACCOUNTS },
+                            onOpenMessageLog = { setupSub = SetupSub.MESSAGE_LOG },
+                            onOpenSecurity = { setupSub = SetupSub.SECURITY },
+                            onOpenSubscriptions = { setupSub = SetupSub.SUBSCRIPTIONS },
+                            onOpenBudgets = { setupSub = SetupSub.BUDGETS }
+                        ) { vm.discover() }
+                    }
                 }
             }
         }

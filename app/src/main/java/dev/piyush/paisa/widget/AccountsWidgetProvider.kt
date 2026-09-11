@@ -78,10 +78,15 @@ class AccountsWidgetProvider : AppWidgetProvider() {
         val views = RemoteViews(context.packageName, R.layout.widget_accounts)
 
         if (level == WidgetLevel.FULL) {
-            // Masked like every other figure on the widget. No portfolio read
-            // here just to blank it out.
             views.setViewVisibility(R.id.networth_row, View.VISIBLE)
-            views.setTextViewText(R.id.networth_value, WIDGET_MASK)
+            if (widgetShowsRealAmounts(context)) {
+                val p = loadPortfolio(context)
+                views.setTextViewText(R.id.networth_value, dev.piyush.paisa.ui.money(p.totalInBanks))
+            } else {
+                // Masked like every other figure on the widget. No portfolio read
+                // here just to blank it out.
+                views.setTextViewText(R.id.networth_value, WIDGET_MASK)
+            }
         } else {
             views.setViewVisibility(R.id.networth_row, View.GONE)
         }

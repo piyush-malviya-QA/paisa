@@ -25,6 +25,7 @@ data class UiState(
     val totalCardOutstanding: Double = 0.0,
     val txnCountThisMonth: Int = 0,
     val spentThisMonth: Double = 0.0,
+    val spentThisWeek: Double = 0.0,
     val reviewCount: Int = 0,
     val allAccounts: List<Account> = emptyList(),
     val insights: InsightData = InsightData.EMPTY
@@ -45,9 +46,11 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
     val scanning: StateFlow<Boolean> = _scanning
 
     val reviewList = dao.review().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-    val commands = dao.bankCommands().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val logs = dao.logs().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val recent = dao.recent(400).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val subscriptions = dao.subscriptions().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val inactiveSubscriptions = dao.inactiveSubscriptions().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val budgets = dao.budgets().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val ui: StateFlow<UiState> =
         combine(dao.accounts(), dao.allAsc(), dao.anchors()) { accs, txns, anchors ->
@@ -101,11 +104,9 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
         // already counted as CARD_SPEND, so counting the bank debit as well
         // counted the same money twice and overstated the month. Those debits
         // only move money between the user's own accounts, so they are dropped.
-        val bills = Insights.cardBillIds(real, accs)
         val monthTxns = real.filter { it.ts >= ms && it.amount != null }
-        val spent = monthTxns
-            .filter { Insights.isSpend(it.kind) && it.id !in bills }
-            .sumOf { it.amount ?: 0.0 }
+        val spent = Insights.spendInPeriod(txns, accs, ms)
+        val spentWeek = Insights.spendInPeriod(txns, accs, Insights.weekStart(now))
 
         return UiState(
             loading = false,
@@ -114,7 +115,8 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
             anyBankUnknown = p.anyBankUnknown,
             totalCardOutstanding = p.totalCardOutstanding,
             txnCountThisMonth = monthTxns.count { it.kind != "CARD_STATEMENT" && it.kind != "BALANCE" },
-            spentThisMonth = Balance.round2(spent),
+            spentThisMonth = spent,
+            spentThisWeek = spentWeek,
             reviewCount = txns.count { it.needsReview },
             allAccounts = accs,
             insights = Insights.compute(accs, txns, now, payeeCache)
@@ -161,6 +163,36 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
         _scanMsg.value = "All recorded transactions cleared."
     }
 
+    // ---------------------------------------------------------------- subscriptions
+    /** Marks one transaction as a recurring subscription, at the given interval. */
+    fun markSubscription(t: Txn, intervalMonths: Int) = viewModelScope.launch(Dispatchers.IO) {
+        dao.addSubscription(
+            Subscription(
+                txnId = t.id,
+                payee = t.party ?: t.kind,
+                amount = t.amount ?: 0.0,
+                intervalMonths = intervalMonths.coerceAtLeast(1),
+                startTs = t.ts,
+                createdTs = System.currentTimeMillis()
+            )
+        )
+        _scanMsg.value = "Marked as a subscription."
+    }
+
+    fun cancelSubscription(id: Long) = viewModelScope.launch(Dispatchers.IO) {
+        dao.cancelSubscription(id)
+    }
+
+    /** Moves a cancelled subscription back into the active list, unchanged otherwise. */
+    fun reactivateSubscription(id: Long) = viewModelScope.launch(Dispatchers.IO) {
+        dao.reactivateSubscription(id)
+    }
+
+    // ---------------------------------------------------------------- budgets
+    fun setBudget(period: String, amount: Double) = viewModelScope.launch(Dispatchers.IO) {
+        dao.putBudget(Budget(period = period, amount = amount))
+    }
+
     // ---------------------------------------------------------------- balance enquiry
     /** Asks one bank for the balance of one account. Only ever from a user tap. */
     fun askBalance(a: Account, byCall: Boolean) = viewModelScope.launch(Dispatchers.IO) {
@@ -179,26 +211,6 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
                 else "Sent \"${BalanceAsk.buildBody(cmd, a)}\" to ${cmd.smsTo}. The reply becomes the balance."
             is BalanceAsk.Result.Failed -> r.why
         }
-    }
-
-    /** Asks every bank that has at least one visible account. */
-    fun askAllBalances(byCall: Boolean) = viewModelScope.launch(Dispatchers.IO) {
-        val accs = dao.accountsNow()
-            .filter { !it.hidden && it.linkedTo == null && it.type == TYPE_BANK }
-            .distinctBy { it.bank }
-        if (accs.isEmpty()) { _scanMsg.value = "No bank accounts yet."; return@launch }
-        for (a in accs) askBalance(a, byCall).join()
-    }
-
-    fun saveCommand(c: BankCommand) = viewModelScope.launch(Dispatchers.IO) {
-        dao.updateCommand(c)
-        _scanMsg.value = "Saved the balance code for ${c.bank}."
-    }
-
-    /** Puts the shipped codes back, after I update them. */
-    fun resetCodes() = viewModelScope.launch(Dispatchers.IO) {
-        repo.resetCommands()
-        _scanMsg.value = "Balance codes reset to the latest known values."
     }
 
     fun clearLog() = viewModelScope.launch(Dispatchers.IO) {

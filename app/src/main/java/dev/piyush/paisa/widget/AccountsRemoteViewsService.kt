@@ -63,9 +63,17 @@ private class AccountsFactory(
             if (level == WidgetLevel.COMPACT) R.layout.widget_row_compact else R.layout.widget_row_detailed
         )
         rv.setTextViewText(R.id.row_name, a.name)
-        // Masked: the amount is behind the app lock. The colour still says
-        // whether this row is money in (green) or owed (red).
-        rv.setTextViewText(R.id.row_amount, if (s.balance == null) "--" else WIDGET_MASK)
+        // Masked by default: the amount is behind the app lock. The colour
+        // still says whether this row is money in (green) or owed (red). Shows
+        // the real figure only if the user opted in via the Security screen.
+        rv.setTextViewText(
+            R.id.row_amount,
+            when {
+                s.balance == null -> "--"
+                widgetShowsRealAmounts(context) -> dev.piyush.paisa.ui.money(s.balance)
+                else -> WIDGET_MASK
+            }
+        )
         rv.setTextColor(R.id.row_amount, amountColor)
 
         if (level != WidgetLevel.COMPACT) {

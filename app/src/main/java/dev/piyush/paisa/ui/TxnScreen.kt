@@ -8,6 +8,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -47,7 +48,10 @@ import java.util.*
 @Composable
 fun TxnScreen(vm: Vm, ui: UiState) {
     val all by vm.recent.collectAsState()
+    val subs by vm.subscriptions.collectAsState()
+    val subscribedTxnIds = remember(subs) { subs.map { it.txnId }.toSet() }
     var filter by remember { mutableStateOf<String?>(null) }
+    var markDialogTxn by remember { mutableStateOf<Txn?>(null) }
     val names = ui.allAccounts.associate { it.id to it.name }
     val effective = ui.allAccounts.associate { it.id to (it.linkedTo ?: it.id) }
     val list = remember(all, filter) {
@@ -55,6 +59,14 @@ fun TxnScreen(vm: Vm, ui: UiState) {
         else all.filter { (effective[it.accountId] ?: it.accountId) == filter }
     }
     val days = remember(list) { list.groupBy { Insights.startOfDay(it.ts) }.toList().sortedByDescending { it.first } }
+
+    markDialogTxn?.let { t ->
+        MarkSubscriptionDialog(
+            t = t,
+            onDismiss = { markDialogTxn = null },
+            onConfirm = { months -> vm.markSubscription(t, months); markDialogTxn = null }
+        )
+    }
 
     Column(Modifier.fillMaxSize()) {
         AccountFilterRow(ui, filter) { filter = it }
@@ -71,7 +83,13 @@ fun TxnScreen(vm: Vm, ui: UiState) {
         LazyColumn(Modifier.fillMaxSize()) {
             days.forEach { (day, rows) ->
                 stickyHeader(key = day) { DayHeader(day, rows) }
-                items(rows, key = { it.id }) { t -> TxnRow(t, names[t.accountId]) }
+                items(rows, key = { it.id }) { t ->
+                    TxnRow(
+                        t, names[t.accountId],
+                        isSubscription = t.id in subscribedTxnIds,
+                        onLongPress = { markDialogTxn = t }
+                    )
+                }
             }
             item { Spacer(Modifier.height(72.dp)) }
         }
@@ -110,7 +128,12 @@ private fun DayHeader(day: Long, rows: List<Txn>) {
 }
 
 @Composable
-private fun TxnRow(t: Txn, accountName: String?) {
+private fun TxnRow(
+    t: Txn,
+    accountName: String?,
+    isSubscription: Boolean = false,
+    onLongPress: () -> Unit = {}
+) {
     val m = moneyColors
     val minus = t.kind == "DEBIT" || t.kind == "CARD_SPEND"
     val tint = if (minus) m.negative else m.positive
@@ -119,7 +142,9 @@ private fun TxnRow(t: Txn, accountName: String?) {
         .replaceFirstChar { it.uppercase() }
 
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 10.dp),
+        Modifier.fillMaxWidth()
+            .combinedClickable(onClick = {}, onLongClick = onLongPress)
+            .padding(horizontal = gutter, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -133,12 +158,22 @@ private fun TxnRow(t: Txn, accountName: String?) {
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.bodyLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (isSubscription) {
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        Icons.Default.Autorenew, "Subscription",
+                        Modifier.size(14.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
             Text(
                 "${accountName ?: "Unknown account"}  ·  ${fmtTime.format(Date(t.ts))}",
                 style = MaterialTheme.typography.bodySmall,
@@ -154,6 +189,64 @@ private fun TxnRow(t: Txn, accountName: String?) {
             color = tint
         )
     }
+}
+
+/** Payee/amount snapshot plus a frequency pick — every N months. */
+@Composable
+private fun MarkSubscriptionDialog(t: Txn, onDismiss: () -> Unit, onConfirm: (Int) -> Unit) {
+    var months by remember { mutableStateOf(1) }
+    var customText by remember { mutableStateOf("") }
+    val presets = listOf(1 to "Monthly", 3 to "Quarterly", 12 to "Yearly")
+    val isCustom = presets.none { it.first == months }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Default.Autorenew, null) },
+        title = { Text("Mark as a subscription?") },
+        text = {
+            Column {
+                Text(
+                    "${t.party ?: "This payment"} · ${money(t.amount)}",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Spacer(Modifier.height(14.dp))
+                Text("How often does it repeat?", style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    presets.forEach { (n, label) ->
+                        FilterChip(
+                            selected = months == n,
+                            onClick = { months = n; customText = "" },
+                            label = { Text(label) }
+                        )
+                    }
+                    FilterChip(
+                        selected = isCustom,
+                        onClick = { months = customText.toIntOrNull()?.coerceAtLeast(1) ?: 2 },
+                        label = { Text("Custom") }
+                    )
+                }
+                if (isCustom) {
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = customText.ifEmpty { months.toString() },
+                        onValueChange = {
+                            customText = it
+                            it.toIntOrNull()?.let { n -> if (n > 0) months = n }
+                        },
+                        label = { Text("Every how many months") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onConfirm(months) }) { Text("Mark as subscription") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 @Composable

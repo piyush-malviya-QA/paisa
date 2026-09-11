@@ -54,6 +54,7 @@ import kotlinx.coroutines.flow.flowOn
 private data class WidgetData(
     val total: Double,
     val anyUnknown: Boolean,
+    val showReal: Boolean,
     val accounts: List<WidgetAccount>
 )
 
@@ -66,13 +67,19 @@ private data class WidgetAccount(
 
 /**
  * The home screen sits in front of the app lock, and a phone is often handed
- * over already unlocked, so the widget never prints an actual figure. It shows
- * which accounts exist and whether each one's balance is settled, estimated or
- * missing; the numbers themselves are behind the lock, one tap away.
+ * over already unlocked, so by default the widget never prints an actual
+ * figure — it shows which accounts exist and whether each one's balance is
+ * settled, estimated or missing, with the numbers themselves one tap away
+ * behind the lock. A user who has explicitly opted in via [widgetShowsRealAmounts]
+ * (warned once, in the Security screen) sees the real figures instead.
  */
 private const val MASK = "••••"
 
-private fun rupees(v: Double?): String = if (v == null) "--" else MASK
+private fun rupees(v: Double?, showReal: Boolean): String = when {
+    v == null -> "--"
+    showReal -> dev.piyush.paisa.ui.money(v)
+    else -> MASK
+}
 
 /**
  * The rollup as a stream, so the composition re-reads it rather than replaying a
@@ -86,6 +93,7 @@ private fun dataFlow(context: Context): Flow<WidgetData> {
         WidgetData(
             total = p.totalInBanks,
             anyUnknown = p.anyBankUnknown,
+            showReal = widgetShowsRealAmounts(context),
             accounts = p.banks.map {
                 WidgetAccount(it.account.id, it.account.name, it.snap.balance, it.snap.status)
             }
@@ -156,7 +164,7 @@ class BalanceWidget : GlanceAppWidget() {
                     )
                     Spacer(GlanceModifier.height(2.dp))
                     Text(
-                        rupees(data.total),
+                        rupees(data.total, data.showReal),
                         style = TextStyle(
                             color = GlanceTheme.colors.onSurface,
                             fontSize = if (compact) 26.sp else 30.sp,
@@ -220,7 +228,7 @@ class BalanceWidget : GlanceAppWidget() {
                 Spacer(GlanceModifier.height(12.dp))
                 LazyColumn(GlanceModifier.fillMaxSize()) {
                     items(data.accounts, itemId = { it.id.hashCode().toLong() }) { a ->
-                        AccountLine(a)
+                        AccountLine(a, data.showReal)
                     }
                 }
             }
@@ -228,7 +236,7 @@ class BalanceWidget : GlanceAppWidget() {
     }
 
     @Composable
-    private fun AccountLine(a: WidgetAccount) {
+    private fun AccountLine(a: WidgetAccount, showReal: Boolean) {
         Row(
             GlanceModifier.fillMaxWidth().padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -255,7 +263,7 @@ class BalanceWidget : GlanceAppWidget() {
             )
             Spacer(GlanceModifier.width(8.dp))
             Text(
-                rupees(a.balance),
+                rupees(a.balance, showReal),
                 style = TextStyle(
                     color = GlanceTheme.colors.onSurface,
                     fontSize = 13.sp,

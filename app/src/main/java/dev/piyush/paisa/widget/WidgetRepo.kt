@@ -15,6 +15,25 @@ import dev.piyush.paisa.data.Portfolio
  */
 const val WIDGET_MASK = "••••"
 
+private const val WIDGET_PREFS = "paisa_widget_prefs"
+private const val KEY_SHOW_REAL = "showRealAmounts"
+
+/**
+ * Whether the user has opted in to real figures on the widget, accepting that
+ * it is then visible before the phone is unlocked. Off by default — turning
+ * it on is a deliberate, one-way-warned choice made from the Security screen.
+ */
+fun widgetShowsRealAmounts(context: Context): Boolean =
+    context.applicationContext
+        .getSharedPreferences(WIDGET_PREFS, Context.MODE_PRIVATE)
+        .getBoolean(KEY_SHOW_REAL, false)
+
+fun setWidgetShowsRealAmounts(context: Context, show: Boolean) {
+    context.applicationContext
+        .getSharedPreferences(WIDGET_PREFS, Context.MODE_PRIVATE)
+        .edit().putBoolean(KEY_SHOW_REAL, show).apply()
+}
+
 /**
  * One-shot read for the home screen widget. Reuses [Portfolio.compute], the same
  * balance math the app screens use, so the widget can never disagree with the app.

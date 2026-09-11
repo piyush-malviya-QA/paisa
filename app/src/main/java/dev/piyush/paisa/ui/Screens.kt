@@ -58,6 +58,11 @@ fun money(v: Double?): String {
 fun amount(v: Double?): String =
     if (v == null) "--" else String.format(Locale.ENGLISH, "%,.2f", kotlin.math.abs(v))
 
+/** [money], but dotted out while [LocalAmountsVisible] is off. */
+@Composable
+fun maskedMoney(v: Double?): String =
+    if (LocalAmountsVisible.current) money(v) else "••••"
+
 internal val gutter = 16.dp
 
 // ------------------------------------------------------------------ shared bits

@@ -58,11 +58,11 @@ fun AccountsScreen(vm: Vm, ui: UiState, balancePerms: BalancePermRequest) {
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         if (ui.banks.isNotEmpty()) {
-            item { SectionTitle("Bank accounts", money(ui.totalInBanks)) }
+            item { SectionTitle("Bank accounts", maskedMoney(ui.totalInBanks)) }
             items(ui.banks, key = { it.account.id }) { AccountCard(it, vm, balancePerms) }
         }
         if (ui.cards.isNotEmpty()) {
-            item { SectionTitle("Credit cards", money(ui.totalCardOutstanding)) }
+            item { SectionTitle("Credit cards", maskedMoney(ui.totalCardOutstanding)) }
             items(ui.cards, key = { it.account.id }) { AccountCard(it, vm, balancePerms) }
         }
         if (ui.wallets.isNotEmpty()) {
@@ -110,7 +110,7 @@ fun AccountCard(row: AccountRow, vm: Vm, balancePerms: BalancePermRequest) {
                 Spacer(Modifier.width(8.dp))
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        money(s.balance),
+                        maskedMoney(s.balance),
                         style = MaterialTheme.typography.titleMedium
                             .copy(fontFeatureSettings = "tnum"),
                         color = tint,
@@ -155,9 +155,9 @@ fun AccountCard(row: AccountRow, vm: Vm, balancePerms: BalancePermRequest) {
                     if (isCard) {
                         InfoLine("Spent this cycle", money(s.spentThisPeriod))
                         if (s.availableLimit != null)
-                            InfoLine("Bank stated available limit", money(s.availableLimit))
+                            InfoLine("Bank stated available limit", maskedMoney(s.availableLimit))
                         if (a.creditLimit != null)
-                            InfoLine("Credit limit", money(a.creditLimit))
+                            InfoLine("Credit limit", maskedMoney(a.creditLimit))
                     } else {
                         InfoLine("Money out (all time)", money(s.spentThisPeriod))
                     }
