@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.piyush.paisa.security.AppLock
 import dev.piyush.paisa.widget.AccountsWidgetProvider
+import dev.piyush.paisa.widget.clearWidgetReveal
 import dev.piyush.paisa.widget.refreshBalanceWidget
 import dev.piyush.paisa.widget.setWidgetShowsRealAmounts
 import dev.piyush.paisa.widget.widgetShowsRealAmounts
@@ -105,6 +106,10 @@ fun SecurityScreen(vm: Vm, ui: UiState) {
                             } else {
                                 showRealOnWidget = false
                                 setWidgetShowsRealAmounts(ctx, false)
+                                // Otherwise an open tap-to-reveal window (from the widget's
+                                // own eye icon) keeps showing real figures until it expires
+                                // on its own, even though the switch here now reads off.
+                                clearWidgetReveal(ctx)
                                 refreshWidgets()
                             }
                         }

@@ -60,6 +60,25 @@ fun widgetShouldShowReal(context: Context): Boolean =
     widgetShowsRealAmounts(context) || isWidgetRevealed(context)
 
 /**
+ * Closes any open tap-to-reveal window immediately, so switching the persistent
+ * "always show" setting off actually masks the widget right away instead of
+ * leaving real figures up until a reveal tapped earlier happens to expire.
+ * The caller is still responsible for redrawing the widgets afterwards.
+ */
+fun clearWidgetReveal(context: Context) {
+    context.applicationContext
+        .getSharedPreferences(WIDGET_PREFS, Context.MODE_PRIVATE)
+        .edit().remove(KEY_REVEALED_UNTIL).apply()
+    val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+    val intent = Intent(context, WidgetTickReceiver::class.java).setAction(ACTION_WIDGET_TICK)
+    val pending = PendingIntent.getBroadcast(
+        context, 0, intent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+    am?.cancel(pending)
+}
+
+/**
  * Starts (or restarts) a reveal window, refreshes both widgets so the real
  * figures show immediately, and schedules the re-mask redraw for when it
  * expires. Called from both widgets' own reveal tap, so they always agree.
