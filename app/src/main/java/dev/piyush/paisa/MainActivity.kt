@@ -2,6 +2,7 @@ package dev.piyush.paisa
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.setContent
@@ -102,6 +103,8 @@ fun App() {
 
     // Requested lazily, when the user first asks a bank for a balance.
     val balancePerms = rememberBalancePermissionRequest()
+    // Requested lazily, the first time the user sets a budget above zero.
+    val notifPerms = rememberNotificationPermissionRequest()
 
     val ui by vm.ui.collectAsState()
     val msg by vm.scanMsg.collectAsState()
@@ -204,7 +207,7 @@ fun App() {
                         SetupSub.MESSAGE_LOG -> MessageLogScreen(vm)
                         SetupSub.SECURITY -> SecurityScreen(vm, ui)
                         SetupSub.SUBSCRIPTIONS -> SubscriptionsScreen(vm, ui)
-                        SetupSub.BUDGETS -> BudgetScreen(vm, ui)
+                        SetupSub.BUDGETS -> BudgetScreen(vm, ui, notifPerms)
                         null -> SetupScreen(
                             vm, ui,
                             onOpenAccounts = { setupSub = SetupSub.ACCOUNTS },
@@ -255,6 +258,32 @@ fun rememberBalancePermissionRequest(): BalancePermRequest {
             }
             if (need.isEmpty()) proceed()
             else { pending = proceed; launcher.launch(need.toTypedArray()) }
+        }
+    }
+}
+
+/**
+ * Asks for POST_NOTIFICATIONS (Android 13+ only) the first time a budget is
+ * set above zero, then runs [proceed] regardless of the answer — a denial
+ * just means no over-budget alert later, never a blocked save.
+ */
+typealias NotifPermRequest = (proceed: () -> Unit) -> Unit
+
+@Composable
+fun rememberNotificationPermissionRequest(): NotifPermRequest {
+    val ctx = LocalContextCompat()
+    var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val launcher = androidx.activity.compose.rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { pending?.invoke(); pending = null }
+
+    return remember {
+        { proceed ->
+            val need = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) !=
+                    PackageManager.PERMISSION_GRANTED
+            if (!need) proceed()
+            else { pending = proceed; launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }
         }
     }
 }

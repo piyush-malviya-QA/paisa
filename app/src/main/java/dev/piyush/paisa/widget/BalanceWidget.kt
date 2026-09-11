@@ -70,8 +70,10 @@ private data class WidgetAccount(
  * over already unlocked, so by default the widget never prints an actual
  * figure — it shows which accounts exist and whether each one's balance is
  * settled, estimated or missing, with the numbers themselves one tap away
- * behind the lock. A user who has explicitly opted in via [widgetShowsRealAmounts]
- * (warned once, in the Security screen) sees the real figures instead.
+ * behind the lock. Tapping the eye icon reveals them for a minute
+ * ([widgetShouldShowReal]); a user who has separately opted in to the
+ * persistent "always show" switch (warned once, in the Security screen)
+ * sees them all the time instead.
  */
 private const val MASK = "••••"
 
@@ -93,7 +95,7 @@ private fun dataFlow(context: Context): Flow<WidgetData> {
         WidgetData(
             total = p.totalInBanks,
             anyUnknown = p.anyBankUnknown,
-            showReal = widgetShowsRealAmounts(context),
+            showReal = widgetShouldShowReal(context),
             accounts = p.banks.map {
                 WidgetAccount(it.account.id, it.account.name, it.snap.balance, it.snap.status)
             }
@@ -181,6 +183,24 @@ class BalanceWidget : GlanceAppWidget() {
                         maxLines = 1
                     )
                 }
+                Box(
+                    GlanceModifier
+                        .size(36.dp)
+                        .cornerRadius(18.dp)
+                        .background(GlanceTheme.colors.secondaryContainer)
+                        .clickable(actionRunCallback<RevealAction>()),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        provider = ImageProvider(R.drawable.ic_widget_reveal),
+                        contentDescription = "Show amount for 1 minute",
+                        modifier = GlanceModifier.size(18.dp),
+                        colorFilter = androidx.glance.ColorFilter.tint(
+                            GlanceTheme.colors.onSecondaryContainer
+                        )
+                    )
+                }
+                Spacer(GlanceModifier.width(8.dp))
                 Box(
                     GlanceModifier
                         .size(36.dp)
@@ -283,5 +303,16 @@ class RefreshAction : ActionCallback {
         parameters: androidx.glance.action.ActionParameters
     ) {
         BalanceWidget().update(context, glanceId)
+    }
+}
+
+/** Opens a 1-minute reveal window and redraws both widgets to show it. */
+class RevealAction : ActionCallback {
+    override suspend fun onAction(
+        context: Context,
+        glanceId: GlanceId,
+        parameters: androidx.glance.action.ActionParameters
+    ) {
+        revealWidgets(context)
     }
 }

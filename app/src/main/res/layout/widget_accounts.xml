@@ -72,6 +72,16 @@
             android:textColor="#1B7F4B"
             android:textSize="15sp"
             android:textStyle="bold" />
+
+        <ImageView
+            android:id="@+id/reveal_btn"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:layout_gravity="center_vertical"
+            android:layout_marginStart="8dp"
+            android:contentDescription="@string/widget_reveal"
+            android:padding="2dp"
+            android:src="@drawable/ic_widget_reveal" />
     </LinearLayout>
 
     <ListView

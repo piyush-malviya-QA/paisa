@@ -87,5 +87,12 @@
             android:name=".widget.AccountsRemoteViewsService"
             android:exported="false"
             android:permission="android.permission.BIND_REMOTEVIEWS" />
+
+        <!-- Internal only: fired by AlarmManager to re-mask a tap-to-reveal
+             widget once its 1-minute window closes. Not reachable from any
+             intent-filter, so no other app can trigger it. -->
+        <receiver
+            android:name=".widget.WidgetTickReceiver"
+            android:exported="false" />
     </application>
 </manifest>

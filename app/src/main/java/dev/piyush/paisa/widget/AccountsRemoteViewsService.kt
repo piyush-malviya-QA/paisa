@@ -70,7 +70,7 @@ private class AccountsFactory(
             R.id.row_amount,
             when {
                 s.balance == null -> "--"
-                widgetShowsRealAmounts(context) -> dev.piyush.paisa.ui.money(s.balance)
+                widgetShouldShowReal(context) -> dev.piyush.paisa.ui.money(s.balance)
                 else -> WIDGET_MASK
             }
         )

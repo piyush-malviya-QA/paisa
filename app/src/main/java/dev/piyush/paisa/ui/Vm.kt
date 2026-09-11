@@ -190,7 +190,11 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- budgets
     fun setBudget(period: String, amount: Double) = viewModelScope.launch(Dispatchers.IO) {
-        dao.putBudget(Budget(period = period, amount = amount))
+        try {
+            dao.putBudget(Budget(period = period, amount = amount))
+        } catch (e: Exception) {
+            _scanMsg.value = "Could not save the budget: ${e.message}"
+        }
     }
 
     // ---------------------------------------------------------------- balance enquiry

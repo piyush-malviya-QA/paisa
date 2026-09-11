@@ -1,20 +1,14 @@
 package dev.piyush.paisa.ui
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
+import dev.piyush.paisa.NotifPermRequest
 import dev.piyush.paisa.data.BUDGET_MONTHLY
 import dev.piyush.paisa.data.BUDGET_WEEKLY
 import dev.piyush.paisa.data.Budget
@@ -22,28 +16,14 @@ import dev.piyush.paisa.data.Budget
 /**
  * A weekly and a monthly spending limit, each with how much of it is used so
  * far this period. Setting either above zero is what turns on the over-budget
- * notification — the permission for it is asked for right here, the first
- * time it is needed, not up front at app launch.
+ * notification — [notifPerms] asks for that permission the first time it is
+ * needed, the same lazy-request pattern already used for balance enquiries.
  */
 @Composable
-fun BudgetScreen(vm: Vm, ui: UiState) {
-    val ctx = LocalContext.current
+fun BudgetScreen(vm: Vm, ui: UiState, notifPerms: NotifPermRequest) {
     val budgets by vm.budgets.collectAsState()
     val weekly = budgets.firstOrNull { it.period == BUDGET_WEEKLY }
     val monthly = budgets.firstOrNull { it.period == BUDGET_MONTHLY }
-
-    val notifLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { /* Saving proceeds either way; a denial just means no alert later. */ }
-
-    fun ensureNotifPermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
-            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-    }
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -56,8 +36,8 @@ fun BudgetScreen(vm: Vm, ui: UiState) {
                 current = weekly,
                 spent = ui.spentThisWeek,
                 onSave = { amount ->
-                    if (amount > 0) ensureNotifPermission()
-                    vm.setBudget(BUDGET_WEEKLY, amount)
+                    if (amount > 0) notifPerms { vm.setBudget(BUDGET_WEEKLY, amount) }
+                    else vm.setBudget(BUDGET_WEEKLY, amount)
                 }
             )
         }
@@ -68,8 +48,8 @@ fun BudgetScreen(vm: Vm, ui: UiState) {
                 current = monthly,
                 spent = ui.spentThisMonth,
                 onSave = { amount ->
-                    if (amount > 0) ensureNotifPermission()
-                    vm.setBudget(BUDGET_MONTHLY, amount)
+                    if (amount > 0) notifPerms { vm.setBudget(BUDGET_MONTHLY, amount) }
+                    else vm.setBudget(BUDGET_MONTHLY, amount)
                 }
             )
         }
