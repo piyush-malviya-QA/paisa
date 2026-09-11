@@ -38,7 +38,7 @@ fun setWidgetShowsRealAmounts(context: Context, show: Boolean) {
 }
 
 private const val KEY_REVEALED_UNTIL = "revealedUntil"
-const val REVEAL_DURATION_MS = 60_000L
+const val REVEAL_DURATION_MS = 30_000L
 private const val ACTION_WIDGET_TICK = "dev.piyush.paisa.widget.ACTION_WIDGET_TICK"
 
 /**

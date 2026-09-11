@@ -70,7 +70,7 @@ private data class WidgetAccount(
  * over already unlocked, so by default the widget never prints an actual
  * figure — it shows which accounts exist and whether each one's balance is
  * settled, estimated or missing, with the numbers themselves one tap away
- * behind the lock. Tapping the eye icon reveals them for a minute
+ * behind the lock. Tapping the eye icon reveals them for 30 seconds
  * ([widgetShouldShowReal]); a user who has separately opted in to the
  * persistent "always show" switch (warned once, in the Security screen)
  * sees them all the time instead.
@@ -193,7 +193,7 @@ class BalanceWidget : GlanceAppWidget() {
                 ) {
                     Image(
                         provider = ImageProvider(R.drawable.ic_widget_reveal),
-                        contentDescription = "Show amount for 1 minute",
+                        contentDescription = "Show amount for 30 seconds",
                         modifier = GlanceModifier.size(18.dp),
                         colorFilter = androidx.glance.ColorFilter.tint(
                             GlanceTheme.colors.onSecondaryContainer
@@ -306,7 +306,7 @@ class RefreshAction : ActionCallback {
     }
 }
 
-/** Opens a 1-minute reveal window and redraws both widgets to show it. */
+/** Opens a 30-second reveal window and redraws both widgets to show it. */
 class RevealAction : ActionCallback {
     override suspend fun onAction(
         context: Context,
