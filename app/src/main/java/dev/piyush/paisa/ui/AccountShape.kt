@@ -1,7 +1,6 @@
 package dev.piyush.paisa.ui
 
 import dev.piyush.paisa.data.Account
-import dev.piyush.paisa.data.BankCommand
 import dev.piyush.paisa.data.TYPE_BANK
 import dev.piyush.paisa.data.TYPE_CARD
 import dev.piyush.paisa.data.TYPE_FASTAG

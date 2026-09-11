@@ -35,17 +35,6 @@ object DeletedAccounts {
     fun encode(ids: Set<String>): String = ids.sorted().joinToString("\n")
 }
 
-/**
- * How long after asking a bank we still treat an incoming SMS as the answer.
- *
- * Ten minutes, not thirty: a bank replies to a balance enquiry within seconds,
- * and a wide window is time in which an unrelated message from anything whose
- * sender string carries the bank's tag could be mistaken for the reply and
- * written in as a balance.
- */
-const val REPLY_WINDOW_MS = 10 * 60 * 1000L
-private val LAST4 = Regex("""[*xX#]{2,}\s*(\d{4,})""")
-
 /** The raw message log keeps this many rows; it is trimmed once it runs this far past. */
 private const val LOG_KEEP = 200
 private const val LOG_SLACK = 50
@@ -120,7 +109,6 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
         dao.addAccount(acc)
         // Adding it back is how a delete is undone.
         setDeletedIds(deletedIds() - acc.id)
-        seedCommandsFor(b)
         return acc
     }
 
@@ -175,7 +163,6 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
                     )
                 )
                 known.add(accId); added.add(accId)
-                seedCommandsFor(p.bank)
             }
         }
         autoLinkCards()
@@ -203,7 +190,7 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
     // ------------------------------------------------------------------ live SMS
     /**
      * Handles one incoming message.
-     * Returns 0 ignored, 1 stored, 2 stored but needs review, 3 recorded as a balance.
+     * Returns 0 ignored, 1 stored, 2 stored but needs review.
      *
      * Every message is written to the log with what happened to it, even one from a
      * sender we don't recognise as a bank, so nothing the app received is ever
@@ -246,34 +233,7 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
     }
 
     private suspend fun classify(bank: String, sender: String, ts: Long, body: String): Pair<Int, String> {
-        // 1. Is this the answer to a balance enquiry we sent?
-        val req = dao.openRequest(bank, ts - REPLY_WINDOW_MS)
-        if (req != null) {
-            val bal = Parser.balanceFromReply(body)
-            if (bal != null) {
-                // If the reply names an account, it has to be one of ours at this
-                // bank. A last4 that matches nothing we hold means this is not the
-                // reply we are waiting for, however much else looks right, so it
-                // is not written in as a balance.
-                val named = LAST4.find(body)?.groupValues?.get(1)?.takeLast(4)
-                val namedAccount = named?.let { n ->
-                    dao.accountsNow().firstOrNull { it.bank == bank && it.last4 == n }
-                }
-                if (named != null && namedAccount == null) {
-                    return 0 to "reply from $bank names account ****$named, which is not one of yours"
-                }
-                val target = namedAccount?.id ?: req.accountId
-                dao.addAnchor(ManualAnchor(accountId = target, ts = ts, balance = bal))
-                dao.markAnswered(req.id)
-                return 3 to "balance $bal saved to $target"
-            }
-            // Not a balance reply after all. Leave the request open in case the
-            // real reply is still coming, and fall through so this message gets
-            // a normal chance to be parsed as a transaction instead of being
-            // dropped just because a balance check happens to be pending.
-        }
-
-        // 2. Only messages newer than the cutoff become transactions.
+        // Only messages newer than the cutoff become transactions.
         if (ts < cutoff()) return 0 to "older than the cutoff, not counted"
 
         val p = Parser.parse(sender, body)
@@ -292,7 +252,6 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
                     name = defaultName(p.bank, p.last4, type), fromCard = p.viaCard
                 )
             )
-            seedCommandsFor(p.bank)
             autoLinkCards()
         }
 
@@ -310,35 +269,4 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
         val what = "${p.kind} ${p.amount ?: ""} ${accId ?: "no account"} by ${p.ruleId ?: "no rule"}"
         return if (needsReview) 2 to "needs review: $what" else 1 to "saved: $what"
     }
-
-    // ------------------------------------------------------------------ balance enquiry
-    /**
-     * Default balance enquiry codes. Public sources disagree on some of these and
-     * banks change them, so every field is editable in Setup. Nothing is sent
-     * without the user tapping a button.
-     */
-    private fun defaultsFor(bank: String): BankCommand? = when (bank) {
-        // HDFC moved SMS banking to 7308080808. The old 5676712 now replies
-        // "This transaction is currently unavailable".
-        "HDFC" -> BankCommand("HDFC", "7308080808", "bal", "18002703333")
-        "KOTAK" -> BankCommand("KOTAK", "9971056767", "BAL", "18002740110")
-        "SBI" -> BankCommand("SBI", "09223766666", "BAL", "09223766666")
-        "ICICI" -> BankCommand("ICICI", "9215676766", "IBAL", "9594612612")
-        "UCO" -> BankCommand("UCO", "56161", "UCOBAL", "09278792787")
-        "AXIS" -> BankCommand("AXIS", "56161600", "BAL", "18004195959")
-        else -> null
-    }
-
-    suspend fun seedCommandsFor(bank: String) {
-        defaultsFor(bank)?.let { dao.seedCommand(it) }
-    }
-
-    suspend fun seedAllCommands() {
-        for (b in dao.accountsNow().map { it.bank }.distinct()) seedCommandsFor(b)
-    }
-
-    /** Opens a request row so the bank's reply can be matched back to this account. */
-    suspend fun openBalanceRequest(account: Account): Long =
-        dao.addRequest(BalanceRequest(bank = account.bank, accountId = account.id,
-            ts = System.currentTimeMillis()))
 }

@@ -35,7 +35,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import dev.piyush.paisa.BalancePermRequest
 import dev.piyush.paisa.data.*
 import dev.piyush.paisa.parse.Parser
 import dev.piyush.paisa.security.AppLock
@@ -43,7 +42,7 @@ import java.text.SimpleDateFormat
 import java.util.*
 
 @Composable
-fun AccountsScreen(vm: Vm, ui: UiState, balancePerms: BalancePermRequest) {
+fun AccountsScreen(vm: Vm, ui: UiState) {
     if (ui.allAccounts.isEmpty()) {
         EmptyState(
             Icons.Default.AccountBalance,
@@ -59,22 +58,22 @@ fun AccountsScreen(vm: Vm, ui: UiState, balancePerms: BalancePermRequest) {
     ) {
         if (ui.banks.isNotEmpty()) {
             item { SectionTitle("Bank accounts", maskedMoney(ui.totalInBanks)) }
-            items(ui.banks, key = { it.account.id }) { AccountCard(it, vm, balancePerms) }
+            items(ui.banks, key = { it.account.id }) { AccountCard(it, vm) }
         }
         if (ui.cards.isNotEmpty()) {
             item { SectionTitle("Credit cards", maskedMoney(ui.totalCardOutstanding)) }
-            items(ui.cards, key = { it.account.id }) { AccountCard(it, vm, balancePerms) }
+            items(ui.cards, key = { it.account.id }) { AccountCard(it, vm) }
         }
         if (ui.wallets.isNotEmpty()) {
             item { SectionTitle("Wallets") }
-            items(ui.wallets, key = { it.account.id }) { AccountCard(it, vm, balancePerms) }
+            items(ui.wallets, key = { it.account.id }) { AccountCard(it, vm) }
         }
         item { Spacer(Modifier.height(72.dp)) }
     }
 }
 
 @Composable
-fun AccountCard(row: AccountRow, vm: Vm, balancePerms: BalancePermRequest) {
+fun AccountCard(row: AccountRow, vm: Vm) {
     val a = row.account
     val s = row.snap
     val m = moneyColors
@@ -138,12 +137,7 @@ fun AccountCard(row: AccountRow, vm: Vm, balancePerms: BalancePermRequest) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = {
-                            balancePerms(true) { vm.askBalance(a, byCall = true) }
-                        }) { Text("Ask bank") }
-                        OutlinedButton(onClick = { askBalance = true }) { Text("Type it") }
-                    }
+                    Button(onClick = { askBalance = true }) { Text("Type it") }
                 }
             }
 
@@ -197,30 +191,12 @@ fun AccountCard(row: AccountRow, vm: Vm, balancePerms: BalancePermRequest) {
 
                     Spacer(Modifier.height(14.dp))
                     Text(
-                        "Get the balance from the bank",
+                        "Balance",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = {
-                            balancePerms(true) { vm.askBalance(a, byCall = true) }
-                        }) {
-                            Icon(Icons.Default.Call, null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Missed call")
-                        }
-                        OutlinedButton(onClick = {
-                            balancePerms(false) { vm.askBalance(a, byCall = false) }
-                        }) { Text("SMS") }
-                        OutlinedButton(onClick = { askBalance = true }) { Text("Type it") }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "A missed call is free at every bank. The reply lands here on its own.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    OutlinedButton(onClick = { askBalance = true }) { Text("Type it") }
                 }
             }
         }

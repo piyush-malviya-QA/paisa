@@ -139,7 +139,6 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
         _scanning.value = true
         try {
             val r = repo.discoverAccounts()
-            repo.seedAllCommands()
             _scanMsg.value = "Read ${r.read} messages. Found ${r.accounts} new accounts. " +
                     "Tracking starts now."
         } catch (e: Exception) {
@@ -205,26 +204,6 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // ---------------------------------------------------------------- balance enquiry
-    /** Asks one bank for the balance of one account. Only ever from a user tap. */
-    fun askBalance(a: Account, byCall: Boolean) = viewModelScope.launch(Dispatchers.IO) {
-        repo.seedCommandsFor(a.bank)
-        val cmd = dao.bankCommand(a.bank)
-        if (cmd == null) {
-            _scanMsg.value = "No balance command saved for ${a.bank}. Add one in Setup."
-            return@launch
-        }
-        repo.openBalanceRequest(a)
-        val r = if (byCall) BalanceAsk.missedCall(app, cmd)
-        else BalanceAsk.sendSms(app, cmd, a)
-        _scanMsg.value = when (r) {
-            is BalanceAsk.Result.Sent ->
-                if (byCall) "Calling ${cmd.callNumber}. The bank will cut the call and text the balance."
-                else "Sent \"${BalanceAsk.buildBody(cmd, a)}\" to ${cmd.smsTo}. The reply becomes the balance."
-            is BalanceAsk.Result.Failed -> r.why
-        }
-    }
-
     fun clearLog() = viewModelScope.launch(Dispatchers.IO) {
         dao.wipeLog()
         _scanMsg.value = "Message log cleared."
@@ -246,7 +225,6 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
         try {
             val rows = dao.logsNow()
             val accs = dao.accountsNow()
-            val cmds = dao.bankCommands().first()
             val redact = Redact(accs.map { it.id })
             val sb = StringBuilder()
             sb.appendLine("Paisa diagnostics")
@@ -259,10 +237,6 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
                             "linked=$linked hidden=${it.hidden}"
                 )
             }
-            // Bank shortcodes and missed call numbers are published by the banks
-            // themselves and ship with the app, so they say nothing about the user.
-            sb.appendLine("codes:")
-            cmds.forEach { sb.appendLine("  ${it.bank} sms='${it.smsBody}' to=${it.smsTo} call=${it.callNumber}") }
             sb.appendLine("messages (newest first):")
             val f = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ENGLISH)
             rows.forEach {

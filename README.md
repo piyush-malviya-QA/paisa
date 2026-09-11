@@ -11,7 +11,7 @@ encrypted, and a fingerprint or a PIN stands in front of it.
 - Reads your inbox **once** to find your bank accounts and cards.
 - Logs every **new** bank SMS as a transaction from that moment on.
 - Tracks bank balances and credit card outstanding.
-- Asks your bank for the current balance by missed call or SMS.
+- Lets you type in a balance the inbox never states.
 - Shows anything it was unsure about in a Review screen.
 - Puts your total across all bank accounts on the home screen, as a widget.
 - Lets you add, delete and retype an account or card by hand in Setup.
@@ -24,8 +24,8 @@ Every account keeps an **anchor**: one known good balance with a timestamp.
 balance = anchor + every transaction after the anchor
 ```
 
-An anchor comes from a bank SMS that states a balance, from a balance enquiry reply,
-or from you typing one. A credit card anchor is `credit limit - available limit`.
+An anchor comes from a bank SMS that states a balance, or from you typing one.
+A credit card anchor is `credit limit - available limit`.
 
 When a stated balance disagrees with the running total, the gap is shown as
 unrecorded activity. It is never hidden.
@@ -67,8 +67,8 @@ four digit PIN cannot be worked through by hand. See `security/PinHash.kt` and
 `security/AttemptLimiter.kt`.
 
 Leaving the screen normally locks the app at once. The one exception is the app's
-own hand-off to the dialer or the share sheet, which it announces first, so a
-missed call balance does not cost the user a second unlock. That rule is in
+own hand-off to the share sheet, which it announces first, so sharing the
+diagnostics file does not cost the user a second unlock. That rule is in
 `security/LockPolicy.kt`.
 
 **The screen is not recordable.** `FLAG_SECURE` blocks screenshots, screen
@@ -101,9 +101,9 @@ adb shell run-as dev.piyush.paisa cat databases/paisa.db | head -c 16 | xxd
 - Unlock by fingerprint, then again with "Use PIN".
 - Get the PIN wrong six times and confirm the wait appears.
 - Try a screenshot inside the app. It must fail.
-- Ask a bank for a balance by missed call. Coming back from the dialer must not
-  ask for the PIN again. Pressing Home and reopening must.
-- Share the diagnostics file and read it. There should be no real digit in it.
+- Share the diagnostics file. Coming back from the share sheet must not ask
+  for the PIN again. Pressing Home and reopening must. Read the file — there
+  should be no real digit in it.
 
 ## Building
 
@@ -173,11 +173,10 @@ runs.
 
 **Permissions.** Google allows `READ_SMS` and `RECEIVE_SMS` for budget apps under
 the "SMS-based money management" exception, declared on the Permissions
-Declaration form. `SEND_SMS` is **not** covered by that exception. This build
-keeps `SEND_SMS` for the balance enquiry by text, so the declaration has to
-describe that use and review may still refuse it. Nothing else depends on it:
-the missed call path works on its own, so `SEND_SMS` can be dropped later without
-any redesign.
+Declaration form. The app does not request `SEND_SMS` or `CALL_PHONE` — a
+balance the inbox never states is typed in by hand instead of the app asking
+the bank for it, so there is nothing to describe or justify beyond the two
+SMS-reading permissions.
 
 **Data safety form.** Answer it like this:
 

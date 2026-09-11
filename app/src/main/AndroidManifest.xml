@@ -3,14 +3,12 @@
 
     <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
-    <!-- Used only when you tap "Ask bank for balance". Never automatic. -->
-    <uses-permission android:name="android.permission.SEND_SMS" />
-    <uses-permission android:name="android.permission.CALL_PHONE" />
     <!-- Unlocks the app. Stated here as well as by the library, so the app's own
          manifest says plainly what it uses. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
-    <!-- Local-only notification: over-budget alerts. Requested lazily, the
-         first time the user sets a budget, not up front. -->
+    <!-- Local-only notification: over-budget alerts. Asked for once, right
+         after SMS access is granted, so the first alert is never lost to a
+         permission the app only just realised it needed. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- No INTERNET permission on purpose. Data can never leave this phone. -->
 
