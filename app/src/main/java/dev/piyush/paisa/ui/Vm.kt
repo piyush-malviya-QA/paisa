@@ -140,6 +140,21 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
 
     fun clearMsg() { _scanMsg.value = null }
 
+    /**
+     * Parses and stores one message typed or pasted in by hand, exactly like a
+     * message that just arrived by SMS. For a bank message the app missed —
+     * the phone was off, the app wasn't the default SMS app in time, and so on.
+     */
+    fun ingestManual(sender: String, body: String) = viewModelScope.launch(Dispatchers.IO) {
+        val result = repo.ingest(sender, System.currentTimeMillis(), body)
+        _scanMsg.value = when (result) {
+            1 -> "Saved as a transaction."
+            2 -> "Saved, but needs review."
+            3 -> "Saved as a balance update."
+            else -> "Could not parse this message. See the log below for why."
+        }
+    }
+
     /** Clears every transaction recorded so far. Accounts, names and limits stay. */
     fun clearTransactions() = viewModelScope.launch(Dispatchers.IO) {
         dao.wipeTxns()
