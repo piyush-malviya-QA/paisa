@@ -62,15 +62,21 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
 
     /**
      * The identity of one received message, used to make a re-scan idempotent.
+     * Deliberately excludes the timestamp: the live receiver gets it from the
+     * SMS PDU (SmsMessage.timestampMillis), while a backfill re-scan gets it
+     * from content://sms/inbox's own "date" column, and those two can differ
+     * by a second or more for the exact same message - keying on ts made the
+     * same message dedupe against itself when live and backfilled, so it was
+     * stored twice.
      *
      * The body is hashed with SHA-256 rather than [String.hashCode], whose 32
      * bits collide often enough that two genuinely different messages from the
-     * same sender in the same second could land on one key. The unique index on
-     * this column drops the second one on conflict, so a collision there is a
-     * transaction silently lost from the ledger.
+     * same sender could land on one key. The unique index on this column drops
+     * the second one on conflict, so a collision there is a transaction
+     * silently lost from the ledger.
      */
-    fun smsKey(sender: String, ts: Long, body: String): String =
-        "$sender|$ts|${sha256(body)}"
+    fun smsKey(sender: String, body: String): String =
+        "$sender|${sha256(body)}"
 
     private fun sha256(text: String): String {
         val bytes = java.security.MessageDigest.getInstance("SHA-256")
@@ -291,7 +297,7 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
         val needsReview = p.kind == Kind.UNKNOWN || p.confidence < 0.6 || accId == null
         val stored = dao.addTxn(
             Txn(
-                smsKey = smsKey(sender, ts, body), accountId = accId, ts = ts,
+                smsKey = smsKey(sender, body), accountId = accId, ts = ts,
                 kind = p.kind.name, amount = p.amount, party = p.party, ruleId = p.ruleId,
                 statedBalance = p.statedBalance, availableLimit = p.availableLimit,
                 currency = p.currency, confidence = p.confidence, needsReview = needsReview,

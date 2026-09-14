@@ -17,7 +17,17 @@ BANK_TAGS = [
 ]
 
 NOISE = [
-    r'\bOTP\b', r'one[- ]time password', r'do not share',
+    # \bOTP\b alone misses "OTPs" (plural) - there's no word boundary between
+    # "P" and "s", both being word characters, so a real message like "OTPs
+    # are SECRET, do not disclose" slipped past this on its own.
+    r'\bOTPs?\b', r'one[- ]time password', r'do not share',
+    # A code/password message doesn't always say "OTP" - banks and payment
+    # gateways also call it a "verification code" or similar, and it always
+    # carries a short validity window. Catching that shape, rather than just
+    # the word "OTP", is what keeps a differently-worded one from being read
+    # as a completed transaction instead of a pending one.
+    r'verification\s*code|security\s*code|authentication\s*code',
+    r'valid\s+(for|till|until)\b|\bexpires?\s+(in|at|on)\b|will\s+expire',
     r'pre-?approved', r'\boffer\b', r'\beligible\b', r'click here',
     r'loan (facility|amount|appl)', r'personal loan', r'smartemi',
     r'lounge access', r'scheduled maintenance', r'foundation day',

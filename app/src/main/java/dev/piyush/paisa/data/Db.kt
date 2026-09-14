@@ -31,7 +31,7 @@ data class Account(
 )
 data class Txn(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val smsKey: String,                  // sender|ts|hash(body) -> makes re-scan idempotent
+    val smsKey: String,                  // sender|hash(body) -> makes re-scan idempotent
     val accountId: String?,
     val ts: Long,
     val kind: String,

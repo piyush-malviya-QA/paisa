@@ -70,9 +70,11 @@ object Parser {
     }
 
     private val noise = listOf(
-        """\bOTP\b""",
+        """\bOTPs?\b""",
         """one[- ]time password""",
         """do not share""",
+        """verification\s*code|security\s*code|authentication\s*code""",
+        """valid\s+(for|till|until)\b|\bexpires?\s+(in|at|on)\b|will\s+expire""",
         """pre-?approved""",
         """\boffer\b""",
         """\beligible\b""",
