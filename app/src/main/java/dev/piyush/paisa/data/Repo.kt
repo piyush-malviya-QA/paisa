@@ -187,6 +187,39 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
         }
     }
 
+    data class Backfill(val read: Int, val stored: Int)
+
+    /**
+     * Re-reads every inbox message newer than the cutoff and runs each one through
+     * [ingest], exactly as if it had just arrived live. A broadcast can be lost
+     * silently - an OEM that freezes the app in the background never delivers
+     * SMS_RECEIVED at all, and there is no way to detect that from inside the app.
+     * ingest()'s smsKey dedup makes re-running this safe and cheap on every open.
+     */
+    suspend fun backfill(): Backfill {
+        val since = cutoff()
+        var read = 0
+        var stored = 0
+        val cursor = ctx.contentResolver.query(
+            Uri.parse("content://sms/inbox"),
+            arrayOf("address", "date", "body"), "date > ?", arrayOf(since.toString()), "date ASC"
+        ) ?: return Backfill(0, 0)
+
+        cursor.use { c ->
+            val iAddr = c.getColumnIndexOrThrow("address")
+            val iDate = c.getColumnIndexOrThrow("date")
+            val iBody = c.getColumnIndexOrThrow("body")
+            while (c.moveToNext()) {
+                read++
+                val sender = c.getString(iAddr) ?: continue
+                val ts = c.getLong(iDate)
+                val body = c.getString(iBody) ?: continue
+                if (ingest(sender, ts, body) == 1) stored++
+            }
+        }
+        return Backfill(read, stored)
+    }
+
     // ------------------------------------------------------------------ live SMS
     /**
      * Handles one incoming message.

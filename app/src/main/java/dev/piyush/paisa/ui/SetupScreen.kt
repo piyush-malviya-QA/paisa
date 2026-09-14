@@ -10,10 +10,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.piyush.paisa.data.*
 
@@ -74,6 +78,8 @@ fun SetupScreen(
                 }
             }
         }
+
+        item { BatteryOptimizationRow(LocalContext.current) }
 
         item { SectionTitle("Your accounts") }
         item {
@@ -200,6 +206,45 @@ fun ActionCard(
             }
         }
     }
+}
+
+/**
+ * Some phones kill a backgrounded app's SMS receiver before it can save a
+ * transaction. This clears stock Android's Doze/App Standby restriction for
+ * Paisa - it does not cover OEM-specific "autostart" toggles (MIUI, ColorOS
+ * and similar), which have no shared API and are out of scope here. Hidden
+ * once the exemption is granted; re-checked on resume since it's set from
+ * outside the app.
+ */
+@Composable
+private fun BatteryOptimizationRow(ctx: android.content.Context) {
+    val pm = ctx.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
+    var ignoring by remember { mutableStateOf(pm.isIgnoringBatteryOptimizations(ctx.packageName)) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                ignoring = pm.isIgnoringBatteryOptimizations(ctx.packageName)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    if (ignoring) return
+    EntryPointRow(
+        icon = Icons.Default.BatteryAlert,
+        title = "Allow background activity",
+        subtitle = "Some phones stop apps in the background and miss a bank SMS. " +
+                "Exempt Paisa from battery optimization so it keeps listening.",
+        onClick = {
+            ctx.startActivity(
+                android.content.Intent(
+                    android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    android.net.Uri.parse("package:${ctx.packageName}")
+                )
+            )
+        }
+    )
 }
 
 /** A tappable row that opens a dedicated screen, with a count/summary and a chevron. */

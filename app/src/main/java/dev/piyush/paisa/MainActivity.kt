@@ -25,6 +25,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.piyush.paisa.security.AppLock
 import dev.piyush.paisa.ui.*
@@ -115,9 +118,24 @@ fun App() {
     val snackbar = remember { SnackbarHostState() }
     var amountsVisible by remember { mutableStateOf(AppLock.amountsVisible(ctx)) }
 
-    // First run: if there is nothing yet, read the inbox automatically.
+    // First run: if there is nothing yet, read the inbox automatically. Once
+    // there are accounts, check instead for anything a lost broadcast missed.
     LaunchedEffect(ui.loading) {
-        if (!ui.loading && ui.allAccounts.isEmpty()) vm.discover()
+        if (ui.loading) return@LaunchedEffect
+        if (ui.allAccounts.isEmpty()) vm.discover() else vm.backfill()
+    }
+    // Some OEMs (Xiaomi/Vivo/Oppo/Realme and similar) kill a backgrounded app's
+    // SMS receiver before it finishes, or drop the broadcast outright, and that
+    // loss is invisible from inside the app. Re-checking the inbox whenever the
+    // app comes back to the foreground - not just on the first cold start above
+    // - is what actually catches it.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START && ui.allAccounts.isNotEmpty()) vm.backfill()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(msg) {
         msg?.let { snackbar.showSnackbar(it); vm.clearMsg() }

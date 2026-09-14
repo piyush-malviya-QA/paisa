@@ -147,6 +147,20 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
         _scanning.value = false
     }
 
+    /**
+     * Re-checks the inbox for anything a lost broadcast might have missed. Safe
+     * to call on every app open - ingest()'s smsKey dedup makes it a no-op for
+     * anything already recorded. Silent unless it finds something.
+     */
+    fun backfill() = viewModelScope.launch(Dispatchers.IO) {
+        try {
+            val r = repo.backfill()
+            if (r.stored > 0) _scanMsg.value = "Found ${r.stored} transaction(s) the app missed earlier."
+        } catch (e: Exception) {
+            android.util.Log.w("PaisaVm", "backfill failed", e)
+        }
+    }
+
     fun clearMsg() { _scanMsg.value = null }
 
     /**
@@ -199,6 +213,7 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
     fun setBudget(period: String, amount: Double) = viewModelScope.launch(Dispatchers.IO) {
         try {
             dao.putBudget(Budget(period = period, amount = amount))
+            _scanMsg.value = if (amount > 0) "Budget saved." else "Budget turned off."
         } catch (e: Exception) {
             _scanMsg.value = "Could not save the budget: ${e.message}"
         }

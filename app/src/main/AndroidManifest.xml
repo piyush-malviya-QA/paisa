@@ -10,6 +10,11 @@
          after SMS access is granted, so the first alert is never lost to a
          permission the app only just realised it needed. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Lets the app ask to be exempted from Doze/App Standby battery
+         restrictions, so a background SMS broadcast is less likely to be
+         dropped. Normal permission, no runtime dialog beyond the system
+         settings screen this opens. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- No INTERNET permission on purpose. Data can never leave this phone. -->
 
     <application
