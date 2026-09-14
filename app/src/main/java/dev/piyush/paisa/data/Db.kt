@@ -139,6 +139,14 @@ interface PaisaDao {
     // transactions
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun addTxn(t: Txn): Long
+    /**
+     * Catches a duplicate across smsKey formats old code used before this one -
+     * every format ends in the same hash of the body, so a LIKE match on that
+     * suffix is format-proof in a way an exact-string unique index on smsKey
+     * alone is not.
+     */
+    @Query("SELECT EXISTS(SELECT 1 FROM txns WHERE smsKey LIKE :pattern)")
+    suspend fun smsKeyPatternExists(pattern: String): Boolean
     @Update suspend fun updateTxn(t: Txn)
     @Query("SELECT * FROM txns WHERE excluded = 0 AND needsReview = 0 ORDER BY ts DESC LIMIT :limit")
     fun recent(limit: Int): Flow<List<Txn>>
@@ -214,7 +222,7 @@ data class AccountCount(val id: String, val n: Int)
 @Database(
     entities = [Account::class, Txn::class, ManualAnchor::class, Learned::class,
         Setting::class, RawLog::class, Subscription::class, Budget::class],
-    version = 7, exportSchema = true
+    version = 8, exportSchema = true
 )
 abstract class PaisaDb : RoomDatabase() {
     abstract fun dao(): PaisaDao
@@ -303,7 +311,31 @@ abstract class PaisaDb : RoomDatabase() {
             }
         }
 
-        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+        /**
+         * A version of the app briefly computed smsKey without the sender's
+         * original timestamp. On update, that meant every still-in-the-inbox
+         * historical message no longer matched its own already-recorded row
+         * and got inserted a second time. Since every smsKey - old format or
+         * new - ends in the same hash of the message body, keeping only the
+         * earliest row per (accountId, hash) undoes exactly that duplication
+         * and nothing else. A fresh install has one row per group already, so
+         * this is a no-op for anyone who never hit the bug.
+         */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    DELETE FROM txns
+                    WHERE id NOT IN (
+                        SELECT MIN(id) FROM txns GROUP BY accountId, substr(smsKey, -64)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATIONS: Array<Migration> =
+            arrayOf(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
 
         @Volatile private var instance: PaisaDb? = null
 

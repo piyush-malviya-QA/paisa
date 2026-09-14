@@ -61,23 +61,16 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
     }
 
     /**
-     * The identity of one received message, used to make a re-scan idempotent.
-     * Deliberately excludes the timestamp: the live receiver gets it from the
-     * SMS PDU (SmsMessage.timestampMillis), while a backfill re-scan gets it
-     * from content://sms/inbox's own "date" column, and those two can differ
-     * by a second or more for the exact same message - keying on ts made the
-     * same message dedupe against itself when live and backfilled, so it was
-     * stored twice.
-     *
-     * The body is hashed with SHA-256 rather than [String.hashCode], whose 32
-     * bits collide often enough that two genuinely different messages from the
-     * same sender could land on one key. The unique index on this column drops
-     * the second one on conflict, so a collision there is a transaction
-     * silently lost from the ledger.
+     * Hashed with SHA-256 rather than [String.hashCode], whose 32 bits collide
+     * often enough that two genuinely different messages from the same sender
+     * could land on one key. Forms the tail of a Txn's smsKey - "sender|hash" -
+     * the identity used to make a re-scan idempotent. Deliberately excludes any
+     * timestamp: the live receiver reads one from the SMS PDU while a backfill
+     * re-scan reads a different one from content://sms/inbox's own "date"
+     * column, and those two can differ by a second or more for the exact same
+     * message, so a key built from either one dedupes a message against itself
+     * inconsistently depending on how it was received.
      */
-    fun smsKey(sender: String, body: String): String =
-        "$sender|${sha256(body)}"
-
     private fun sha256(text: String): String {
         val bytes = java.security.MessageDigest.getInstance("SHA-256")
             .digest(text.toByteArray(Charsets.UTF_8))
@@ -277,6 +270,15 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
 
         val p = Parser.parse(sender, body)
             ?: return 0 to "not a transaction (promotion, OTP or notice)"
+
+        val hash = sha256(body)
+        // An older build kept the sender's timestamp in smsKey. Every format
+        // ever used ends in this same hash, so this catches a message already
+        // recorded under a smsKey shaped differently than today's - the exact
+        // gap that let a backfill re-scan duplicate a whole account's history
+        // when that format changed.
+        if (dao.smsKeyPatternExists("$sender|%$hash")) return 0 to "already recorded"
+
         val accId = accountIdOf(p)
         val known = HashSet(dao.accountsNow().map { it.id })
 
@@ -297,7 +299,7 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
         val needsReview = p.kind == Kind.UNKNOWN || p.confidence < 0.6 || accId == null
         val stored = dao.addTxn(
             Txn(
-                smsKey = smsKey(sender, body), accountId = accId, ts = ts,
+                smsKey = "$sender|$hash", accountId = accId, ts = ts,
                 kind = p.kind.name, amount = p.amount, party = p.party, ruleId = p.ruleId,
                 statedBalance = p.statedBalance, availableLimit = p.availableLimit,
                 currency = p.currency, confidence = p.confidence, needsReview = needsReview,
