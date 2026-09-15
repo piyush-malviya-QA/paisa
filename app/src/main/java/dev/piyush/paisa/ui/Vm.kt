@@ -192,19 +192,51 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
     }
 
     // ---------------------------------------------------------------- subscriptions
-    /** Marks one transaction as a recurring subscription, at the given interval. */
-    fun markSubscription(t: Txn, intervalMonths: Int) = viewModelScope.launch(Dispatchers.IO) {
-        dao.addSubscription(
-            Subscription(
-                txnId = t.id,
-                payee = t.party ?: t.kind,
-                amount = t.amount ?: 0.0,
-                intervalMonths = intervalMonths.coerceAtLeast(1),
-                startTs = t.ts,
-                createdTs = System.currentTimeMillis()
-            )
-        )
-        _snackbarEvent.value = SnackbarEvent("Marked as a subscription.")
+    /**
+     * Marks one transaction as a recurring subscription, at the given interval.
+     *
+     * [name] is what the user says it is for. `payee` keeps the bank's own wording
+     * regardless, so the record of what arrived is never overwritten by a label.
+     *
+     * The insert is guarded: `txnId` is uniquely indexed and Room's default
+     * conflict strategy is ABORT, so marking the same transaction twice used to
+     * throw on the IO dispatcher and take the app down.
+     */
+    fun markSubscription(t: Txn, intervalMonths: Int, name: String? = null) =
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                dao.addSubscription(
+                    Subscription(
+                        txnId = t.id,
+                        payee = t.party ?: t.kind,
+                        name = name?.trim()?.ifBlank { null },
+                        amount = t.amount ?: 0.0,
+                        intervalMonths = intervalMonths.coerceAtLeast(1),
+                        startTs = t.ts,
+                        createdTs = System.currentTimeMillis()
+                    )
+                )
+                _snackbarEvent.value = SnackbarEvent("Marked as a subscription.")
+            } catch (e: Exception) {
+                _snackbarEvent.value =
+                    SnackbarEvent("Could not mark this as a subscription: ${e.message}", isError = true)
+            }
+        }
+
+    /** Says so, rather than failing an insert, when a transaction is already marked. */
+    fun alreadyMarkedNote() {
+        _snackbarEvent.value =
+            SnackbarEvent("Already a subscription. Rename it under Setup, Subscriptions.")
+    }
+
+    /** Renames one subscription, leaving the bank's own wording in `payee` alone. */
+    fun renameSubscription(s: Subscription, name: String?) = viewModelScope.launch(Dispatchers.IO) {
+        try {
+            dao.updateSubscription(s.copy(name = name?.trim()?.ifBlank { null }))
+        } catch (e: Exception) {
+            _snackbarEvent.value =
+                SnackbarEvent("Could not rename this subscription: ${e.message}", isError = true)
+        }
     }
 
     fun cancelSubscription(id: Long) = viewModelScope.launch(Dispatchers.IO) {

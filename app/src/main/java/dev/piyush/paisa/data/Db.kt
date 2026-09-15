@@ -98,6 +98,11 @@ data class Subscription(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val txnId: Long,
     val payee: String,
+    /**
+     * What the user says this is for: "Netflix", "Jio". Null means they never
+     * said, and the display name is derived from [payee] at read time instead.
+     */
+    val name: String? = null,
     val amount: Double,
     val intervalMonths: Int,             // 1 = monthly, 3 = quarterly, 12 = yearly, or any custom N
     val startTs: Long,
@@ -222,7 +227,7 @@ data class AccountCount(val id: String, val n: Int)
 @Database(
     entities = [Account::class, Txn::class, ManualAnchor::class, Learned::class,
         Setting::class, RawLog::class, Subscription::class, Budget::class],
-    version = 8, exportSchema = true
+    version = 9, exportSchema = true
 )
 abstract class PaisaDb : RoomDatabase() {
     abstract fun dao(): PaisaDao
@@ -334,8 +339,21 @@ abstract class PaisaDb : RoomDatabase() {
             }
         }
 
+        /**
+         * "PAYTM*SWIGGY 8842119" is a true record of what the bank said and a
+         * poor label for a list. This adds the name the user types when they
+         * mark a payment, and leaves the snapshot in `payee` untouched: a row
+         * with no name still reads correctly, because the display form is
+         * derived from `payee` at read time rather than written over it.
+         */
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE subscriptions ADD COLUMN name TEXT")
+            }
+        }
+
         val MIGRATIONS: Array<Migration> =
-            arrayOf(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+            arrayOf(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
 
         @Volatile private var instance: PaisaDb? = null
 

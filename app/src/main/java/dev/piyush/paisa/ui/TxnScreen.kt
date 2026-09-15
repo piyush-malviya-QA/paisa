@@ -73,7 +73,9 @@ fun TxnScreen(vm: Vm, ui: UiState) {
         MarkSubscriptionDialog(
             t = t,
             onDismiss = { markDialogTxn = null },
-            onConfirm = { months -> vm.markSubscription(t, months); markDialogTxn = null }
+            onConfirm = { months, name ->
+                vm.markSubscription(t, months, name); markDialogTxn = null
+            }
         )
     }
 
@@ -93,10 +95,15 @@ fun TxnScreen(vm: Vm, ui: UiState) {
             days.forEach { (day, rows) ->
                 stickyHeader(key = day) { DayHeader(day, rows) }
                 items(rows, key = { it.id }) { t ->
+                    val alreadyMarked = t.id in subscribedTxnIds
                     TxnRow(
                         t, names[t.accountId],
-                        isSubscription = t.id in subscribedTxnIds,
-                        onLongPress = { markDialogTxn = t }
+                        isSubscription = alreadyMarked,
+                        // Opening the mark dialog on an already-marked row led to an insert
+                        // against a unique txnId index, which threw and took the app down.
+                        onLongPress = {
+                            if (alreadyMarked) vm.alreadyMarkedNote() else markDialogTxn = t
+                        }
                     )
                 }
             }
@@ -220,7 +227,11 @@ private const val MAX_INTERVAL_MONTHS = 120
 
 /** Payee/amount snapshot plus a frequency pick — a preset, or every N months typed in directly. */
 @Composable
-private fun MarkSubscriptionDialog(t: Txn, onDismiss: () -> Unit, onConfirm: (Int) -> Unit) {
+private fun MarkSubscriptionDialog(
+    t: Txn,
+    onDismiss: () -> Unit,
+    onConfirm: (months: Int, name: String) -> Unit
+) {
     val presets = listOf(1 to "Monthly", 3 to "Quarterly", 12 to "Yearly")
     var customOpen by remember { mutableStateOf(false) }
     var preset by remember { mutableIntStateOf(1) }
@@ -235,9 +246,14 @@ private fun MarkSubscriptionDialog(t: Txn, onDismiss: () -> Unit, onConfirm: (In
     val months = if (customOpen) customMonths else preset
     val customError = customOpen && customText.isNotBlank() && customMonths == null
 
+    // Prefilled with the cleaned-up payee when the parser found one, and left blank
+    // when it did not — never the raw "PAYTM*SWIGGY 8842119", which the user would
+    // have to delete before typing.
+    var nameText by remember { mutableStateOf(Payees.of(t)?.name.orEmpty()) }
+
     val keyboard = LocalSoftwareKeyboardController.current
     val customFocus = remember { FocusRequester() }
-    val confirm = { months?.let(onConfirm) }
+    val confirm = { months?.let { m -> onConfirm(m, nameText) } }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -257,6 +273,24 @@ private fun MarkSubscriptionDialog(t: Txn, onDismiss: () -> Unit, onConfirm: (In
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Spacer(Modifier.height(14.dp))
+                Text("What is this for?", style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Updates as the name is typed, so a recognised service confirms
+                    // itself with its own colour before the dialog is even confirmed.
+                    BrandTile(nameText, Brands.match(nameText), size = 40.dp)
+                    Spacer(Modifier.width(12.dp))
+                    OutlinedTextField(
+                        value = nameText,
+                        onValueChange = { nameText = it.take(40) },
+                        label = { Text("Name") },
+                        placeholder = { Text("Netflix, Zomato…") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
                 Text("How often does it repeat?", style = MaterialTheme.typography.labelLarge)
                 Spacer(Modifier.height(4.dp))
                 Column(Modifier.selectableGroup()) {

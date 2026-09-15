@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
@@ -84,16 +85,28 @@ internal val gutter = 16.dp
 
 // ------------------------------------------------------------------ shared bits
 
-/** The first letters of a bank, in a tinted circle. Cheaper than shipping logos. */
+/**
+ * The first letters of a name, in a tinted shape. Cheaper than shipping logos, and
+ * it borrows no one's trademark.
+ *
+ * [shape] defaults to a circle for the bank rows that have always used it; the
+ * subscription tiles pass a rounded square.
+ */
 @Composable
-fun Monogram(name: String, tint: Color, container: Color, size: Dp = 40.dp) {
+fun Monogram(
+    name: String,
+    tint: Color,
+    container: Color,
+    size: Dp = 40.dp,
+    shape: Shape = CircleShape
+) {
     val initials = name.trim().split(Regex("\\s+"))
         .filter { it.isNotEmpty() }
         .take(2)
         .joinToString("") { it.first().uppercase() }
         .ifEmpty { "?" }
     Box(
-        Modifier.size(size).clip(CircleShape).background(container),
+        Modifier.size(size).clip(shape).background(container),
         Alignment.Center
     ) {
         Text(
