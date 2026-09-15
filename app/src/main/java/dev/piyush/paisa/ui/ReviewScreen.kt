@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -105,17 +106,41 @@ fun ReviewCard(t: Txn, vm: Vm, ui: UiState) {
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            // A visible cue that the Surface above is tappable — it used to be discoverable
+            // only by accident.
+            Row(
+                Modifier.clickable { open = !open }.padding(top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Default.ExpandMore, null,
+                    Modifier.size(14.dp).rotate(if (open) 180f else 0f),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    if (open) "Show less" else "Show full message",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
             Spacer(Modifier.height(14.dp))
 
             FieldLabel("Account")
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(
+                Modifier.selectableGroup().fadingEdges(end = true),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 items(ui.allAccounts.filter { it.linkedTo == null }, key = { it.id }) { a ->
                     FilterChip(acc == a.id, { acc = a.id }, { Text(a.name) })
                 }
             }
             Spacer(Modifier.height(12.dp))
             FieldLabel("Type")
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(
+                Modifier.selectableGroup().fadingEdges(end = true),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 items(kinds) { k ->
                     FilterChip(
                         kind == k, { kind = k },
@@ -131,12 +156,16 @@ fun ReviewCard(t: Txn, vm: Vm, ui: UiState) {
                 singleLine = true, modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
                     enabled = acc != null && amt.toDoubleOrNull() != null,
-                    onClick = { vm.resolve(t, acc!!, kind, amt.toDouble()) }
+                    onClick = { vm.resolve(t, acc!!, kind, amt.toDouble()) },
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)
                 ) { Text("Save") }
-                OutlinedButton(onClick = { vm.ignore(t) }) { Text("Not a transaction") }
+                OutlinedButton(
+                    onClick = { vm.ignore(t) },
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)
+                ) { Text("Not a transaction") }
             }
         }
     }

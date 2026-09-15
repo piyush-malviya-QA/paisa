@@ -287,7 +287,7 @@ private fun InsightCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     title.uppercase(),
-                    Modifier.weight(1f),
+                    Modifier.weight(1f).heading(),
                     style = MaterialTheme.typography.labelMedium,
                     letterSpacing = 1.2.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -369,8 +369,8 @@ private fun MonthPulse(ins: InsightData, monthlyBudget: Double?) {
         val whole = out + income
         SplitBar(
             segments = listOf(
-                (if (whole > 0) (out / whole).toFloat() else 0f) to m.negative,
-                (if (whole > 0) (income / whole).toFloat() else 0f) to m.positive
+                SplitSegment(if (whole > 0) (out / whole).toFloat() else 0f, m.negative, hatched = true),
+                SplitSegment(if (whole > 0) (income / whole).toFloat() else 0f, m.positive)
             ),
             track = MaterialTheme.colorScheme.surfaceContainerHigh,
             description = "Out ${money(out)}. In ${money(income)}."
@@ -521,16 +521,25 @@ private fun MoversCard(ins: InsightData) {
                 Icon(
                     if (up) Icons.AutoMirrored.Filled.TrendingUp
                     else Icons.AutoMirrored.Filled.TrendingDown,
-                    null, Modifier.size(18.dp), tint = tint
+                    if (up) "Spending up" else "Spending down",
+                    Modifier.size(18.dp), tint = tint
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(
-                        mv.payee.name,
-                        style = MaterialTheme.typography.bodyLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            mv.payee.name,
+                            style = MaterialTheme.typography.bodyLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (up) "up" else "down",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     Footnote("${money(mv.before)} to ${money(mv.now)}")
                 }
                 Spacer(Modifier.width(8.dp))

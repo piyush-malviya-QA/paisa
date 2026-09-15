@@ -112,7 +112,7 @@ fun App() {
     LaunchedEffect(Unit) { notifPerms {} }
 
     val ui by vm.ui.collectAsState()
-    val msg by vm.scanMsg.collectAsState()
+    val snackbarEvent by vm.snackbarEvent.collectAsState()
     var tab by remember { mutableStateOf(0) }
     var setupSub by remember { mutableStateOf<SetupSub?>(null) }
     val snackbar = remember { SnackbarHostState() }
@@ -137,8 +137,11 @@ fun App() {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(msg) {
-        msg?.let { snackbar.showSnackbar(it); vm.clearMsg() }
+    LaunchedEffect(snackbarEvent) {
+        snackbarEvent?.let {
+            snackbar.showSnackbar(AccessibleSnackbarVisuals(it.message, it.isError))
+            vm.clearMsg()
+        }
     }
 
     val tabs = listOf(
@@ -190,7 +193,7 @@ fun App() {
                 )
             )
         },
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = { SnackbarHost(snackbar) { data -> AccessibleSnackbar(data) } },
         bottomBar = {
             NavigationBar(
                 containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -287,7 +290,11 @@ fun PermissionGate(onAsk: () -> Unit) {
                 )
             }
             Spacer(Modifier.height(24.dp))
-            Text("Paisa reads your bank SMS", style = MaterialTheme.typography.headlineSmall)
+            Text(
+                "Paisa reads your bank SMS",
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.heading()
+            )
             Spacer(Modifier.height(14.dp))
             Text(
                 "It reads your inbox once to find your accounts and cards. " +
@@ -321,7 +328,8 @@ fun PermissionGate(onAsk: () -> Unit) {
             Spacer(Modifier.height(24.dp))
             Button(
                 onClick = onAsk,
-                contentPadding = PaddingValues(horizontal = 26.dp, vertical = 14.dp)
+                contentPadding = PaddingValues(horizontal = 26.dp, vertical = 14.dp),
+                modifier = Modifier.fillMaxWidth()
             ) { Text("Allow SMS access") }
         }
     }

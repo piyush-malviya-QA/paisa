@@ -1,5 +1,6 @@
 package dev.piyush.paisa.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
@@ -92,28 +93,33 @@ fun SecurityScreen(vm: Vm, ui: UiState) {
                     "Currently showing real amounts on the widget."
                 else "Currently showing dots on the widget."
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                val toggle: (Boolean) -> Unit = { checked ->
+                    if (checked) {
+                        confirmWidgetWarning = true
+                    } else {
+                        showRealOnWidget = false
+                        setWidgetShowsRealAmounts(ctx, false)
+                        // Otherwise an open tap-to-reveal window (from the widget's
+                        // own eye icon) keeps showing real figures until it expires
+                        // on its own, even though the switch here now reads off.
+                        clearWidgetReveal(ctx)
+                        refreshWidgets()
+                    }
+                }
+                Row(
+                    // The whole row toggles it, not just the 34x18dp switch thumb — this
+                    // decides whether a stranger holding the phone can see real balances.
+                    Modifier
+                        .clickable { toggle(!showRealOnWidget) }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
                         "Show real amounts on the widget",
                         Modifier.weight(1f),
                         style = MaterialTheme.typography.bodyMedium
                     )
-                    Switch(
-                        checked = showRealOnWidget,
-                        onCheckedChange = { checked ->
-                            if (checked) {
-                                confirmWidgetWarning = true
-                            } else {
-                                showRealOnWidget = false
-                                setWidgetShowsRealAmounts(ctx, false)
-                                // Otherwise an open tap-to-reveal window (from the widget's
-                                // own eye icon) keeps showing real figures until it expires
-                                // on its own, even though the switch here now reads off.
-                                clearWidgetReveal(ctx)
-                                refreshWidgets()
-                            }
-                        }
-                    )
+                    Switch(checked = showRealOnWidget, onCheckedChange = null)
                 }
             }
         }

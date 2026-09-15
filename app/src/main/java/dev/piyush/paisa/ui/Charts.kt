@@ -23,7 +23,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -181,19 +183,30 @@ fun RankBar(
     }
 }
 
+/** One slice of a [SplitBar]. [hatched] gives colour-blind users a second cue besides hue. */
+data class SplitSegment(val fraction: Float, val color: Color, val hatched: Boolean = false)
+
+/** A repeating diagonal stripe, so a segment reads as "this one" without relying on its colour. */
+private fun hatchBrush(color: Color): Brush = Brush.linearGradient(
+    colors = listOf(color, color, color.copy(alpha = 0.55f), color.copy(alpha = 0.55f)),
+    start = Offset.Zero,
+    end = Offset(14f, 14f),
+    tileMode = TileMode.Repeated
+)
+
 /**
  * One bar cut into parts. Used for the top payees against the rest, and for
  * money sent to people against money paid to shops.
  */
 @Composable
 fun SplitBar(
-    segments: List<Pair<Float, Color>>,
+    segments: List<SplitSegment>,
     track: Color,
     description: String,
     modifier: Modifier = Modifier,
     height: Dp = 10.dp
 ) {
-    val total = segments.sumOf { it.first.toDouble() }.toFloat()
+    val total = segments.sumOf { it.fraction.toDouble() }.toFloat()
     Row(
         modifier
             .fillMaxWidth()
@@ -202,13 +215,13 @@ fun SplitBar(
             .background(track)
             .semantics { contentDescription = description }
     ) {
-        segments.forEach { (weight, color) ->
-            if (weight > 0f) {
+        segments.forEach { seg ->
+            if (seg.fraction > 0f) {
                 Box(
                     Modifier
-                        .weight(weight)
+                        .weight(seg.fraction)
                         .fillMaxHeight()
-                        .background(color)
+                        .background(if (seg.hatched) hatchBrush(seg.color) else SolidColor(seg.color))
                 )
             }
         }

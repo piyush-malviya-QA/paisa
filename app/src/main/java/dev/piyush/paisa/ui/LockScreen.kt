@@ -9,16 +9,23 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -174,12 +181,7 @@ private fun UnlockScreen() {
             body = "Touch the fingerprint sensor to see your accounts."
         ) {
             message?.let {
-                Text(
-                    it,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    textAlign = TextAlign.Center
-                )
+                LockErrorNote(it)
                 Spacer(Modifier.height(14.dp))
             }
 
@@ -218,12 +220,7 @@ private fun UnlockScreen() {
             )
             message?.let {
                 Spacer(Modifier.height(10.dp))
-                Text(
-                    it,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    textAlign = TextAlign.Center
-                )
+                LockErrorNote(it)
             }
             Spacer(Modifier.height(18.dp))
             Button(
@@ -398,6 +395,37 @@ fun ChangePin(onFinished: () -> Unit) {
     }
 }
 
+/**
+ * A wrong-PIN or cooldown message, in a container rather than bare red text so it's not
+ * colour-only, and announced immediately (an assertive live region) so a screen-reader user
+ * doesn't have to swipe back onto it after a failed try.
+ */
+@Composable
+private fun LockErrorNote(text: String) {
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.errorContainer,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive }
+    ) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Default.ErrorOutline, null, Modifier.size(15.dp),
+                tint = MaterialTheme.colorScheme.onErrorContainer
+            )
+            Spacer(Modifier.width(7.dp))
+            Text(
+                text,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
 @Composable
 private fun LockLayout(
     icon: @Composable () -> Unit,
@@ -410,7 +438,7 @@ private fun LockLayout(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 icon()
                 Spacer(Modifier.height(24.dp))
-                Text(title, style = MaterialTheme.typography.headlineSmall)
+                Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.heading())
                 Spacer(Modifier.height(14.dp))
                 Text(
                     body,
@@ -447,15 +475,24 @@ private fun PinField(
     enabled: Boolean,
     onDone: () -> Unit
 ) {
+    var visible by remember { mutableStateOf(false) }
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },
         enabled = enabled,
         singleLine = true,
-        visualTransformation = PasswordVisualTransformation(),
+        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
         keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { onDone() }),
+        trailingIcon = {
+            IconButton(onClick = { visible = !visible }) {
+                Icon(
+                    if (visible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                    if (visible) "Hide PIN" else "Show PIN"
+                )
+            }
+        },
         modifier = Modifier.widthIn(max = 240.dp)
     )
 }

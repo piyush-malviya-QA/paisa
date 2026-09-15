@@ -9,6 +9,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.piyush.paisa.data.Insights
@@ -85,13 +87,29 @@ private fun SubscriptionRow(s: Subscription, active: Boolean, onToggle: () -> Un
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
-                Text(
-                    s.payee,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = fade),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        s.payee,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = fade),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!active) {
+                        Spacer(Modifier.width(6.dp))
+                        Surface(
+                            shape = MaterialTheme.shapes.extraSmall,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            Text(
+                                "OFF",
+                                Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
                 Text(
                     if (active)
                         frequencyLabel(s.intervalMonths) + " · next around " +
@@ -107,7 +125,14 @@ private fun SubscriptionRow(s: Subscription, active: Boolean, onToggle: () -> Un
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = fade)
             )
             Spacer(Modifier.width(10.dp))
-            Switch(checked = active, onCheckedChange = { onToggle() })
+            Switch(
+                checked = active,
+                onCheckedChange = { onToggle() },
+                modifier = Modifier.semantics {
+                    contentDescription =
+                        if (active) "Cancel ${s.payee} subscription" else "Turn on ${s.payee} subscription"
+                }
+            )
         }
     }
 }

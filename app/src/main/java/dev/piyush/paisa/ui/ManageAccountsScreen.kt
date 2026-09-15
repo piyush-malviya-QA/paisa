@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.rememberScrollState
@@ -111,8 +112,11 @@ fun SetupRow(a: Account, vm: Vm, ui: UiState) {
                     if (d == null) {
                         AccountFacts(a, merged)
                         Spacer(Modifier.height(16.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { draft = AccountDraft.of(a) }) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = { draft = AccountDraft.of(a) },
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                            ) {
                                 Icon(Icons.Default.Edit, null, Modifier.size(17.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Edit")
@@ -121,7 +125,8 @@ fun SetupRow(a: Account, vm: Vm, ui: UiState) {
                                 onClick = { confirmDelete = true },
                                 colors = ButtonDefaults.outlinedButtonColors(
                                     contentColor = moneyColors.negative
-                                )
+                                ),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
                             ) {
                                 Icon(Icons.Default.DeleteOutline, null, Modifier.size(17.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -132,7 +137,7 @@ fun SetupRow(a: Account, vm: Vm, ui: UiState) {
                         AccountEditor(d, parents) { draft = it }
                         Spacer(Modifier.height(16.dp))
                         val problem = d.problem(parents.isNotEmpty())
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(
                                 enabled = problem == null,
                                 onClick = {
@@ -140,13 +145,17 @@ fun SetupRow(a: Account, vm: Vm, ui: UiState) {
                                         a, d.name, d.type, d.linkedTo, d.creditLimit, d.hidden
                                     )
                                     draft = null
-                                }
+                                },
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
                             ) {
                                 Icon(Icons.Default.Check, null, Modifier.size(17.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Save")
                             }
-                            OutlinedButton(onClick = { draft = null }) { Text("Cancel") }
+                            OutlinedButton(
+                                onClick = { draft = null },
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                            ) { Text("Cancel") }
                         }
                         if (problem != null) {
                             Spacer(Modifier.height(8.dp))
@@ -267,7 +276,10 @@ private fun AccountEditor(
                 color = moneyColors.caution
             )
         } else {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(
+                Modifier.selectableGroup().fadingEdges(end = true),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 items(parents, key = { it.id }) { o ->
                     FilterChip(
                         d.parent == o.id,
@@ -297,7 +309,10 @@ private fun AccountEditor(
 
 @Composable
 fun ShapePicker(selected: Shape, onPick: (Shape) -> Unit) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyRow(
+        Modifier.selectableGroup().fadingEdges(end = true),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         items(Shape.entries.toList()) { s ->
             FilterChip(selected == s, { onPick(s) }, { Text(shapeLabel(s)) })
         }
@@ -340,13 +355,21 @@ fun AddAccountDialog(ui: UiState, onDismiss: () -> Unit, onAdd: AddArgs.() -> Un
         icon = { Icon(Icons.Default.AddCard, null) },
         title = { Text("Add an account or card") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            Column(
+                Modifier
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState())
+                    .fadingEdges(top = true, bottom = true)
+            ) {
                 FieldLabel("What is this?")
                 ShapePicker(shape) { shape = it; if (it != Shape.DEBIT) parent = null }
                 Spacer(Modifier.height(14.dp))
 
                 FieldLabel("Bank")
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(
+                    Modifier.selectableGroup().fadingEdges(end = true),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     items(Parser.knownBanks) { b ->
                         FilterChip(bankUp == b, { bank = b }, { Text(b) })
                     }
@@ -379,7 +402,10 @@ fun AddAccountDialog(ui: UiState, onDismiss: () -> Unit, onAdd: AddArgs.() -> Un
                             color = moneyColors.caution
                         )
                     } else {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyRow(
+                            Modifier.selectableGroup().fadingEdges(end = true),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             items(parents, key = { it.id }) { o ->
                                 FilterChip(parent == o.id, { parent = o.id }, { Text(o.name) })
                             }

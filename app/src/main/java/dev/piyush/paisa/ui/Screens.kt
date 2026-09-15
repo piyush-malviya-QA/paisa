@@ -22,11 +22,21 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.graphicsLayer
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -139,7 +149,7 @@ fun SectionTitle(t: String, trailing: String? = null) {
     ) {
         Text(
             t.uppercase(),
-            Modifier.weight(1f),
+            Modifier.weight(1f).heading(),
             style = MaterialTheme.typography.labelMedium,
             letterSpacing = 1.2.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -206,5 +216,103 @@ internal fun FieldLabel(t: String) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(bottom = 6.dp)
     )
+}
+
+// ------------------------------------------------------------------ accessibility helpers
+
+/** Marks a title as a heading, so TalkBack can jump between sections instead of one long swipe. */
+fun Modifier.heading(): Modifier = semantics { heading() }
+
+/**
+ * Fades the requested edges of a scrolling container to signal there's more content past
+ * them — a plain `LazyColumn`/`LazyRow` otherwise just stops at the frame with no cue either
+ * way. `start`/`end` are drawn as left/right; this app has no right-to-left layout to support.
+ */
+fun Modifier.fadingEdges(
+    top: Boolean = false,
+    bottom: Boolean = false,
+    start: Boolean = false,
+    end: Boolean = false,
+    size: Dp = 24.dp
+): Modifier = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        val fade = size.toPx()
+        if (top) drawRect(
+            brush = Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black),
+            topLeft = Offset.Zero,
+            size = Size(this.size.width, fade),
+            blendMode = BlendMode.DstIn
+        )
+        if (bottom) drawRect(
+            brush = Brush.verticalGradient(0f to Color.Black, 1f to Color.Transparent),
+            topLeft = Offset(0f, this.size.height - fade),
+            size = Size(this.size.width, fade),
+            blendMode = BlendMode.DstIn
+        )
+        if (start) drawRect(
+            brush = Brush.horizontalGradient(0f to Color.Transparent, 1f to Color.Black),
+            topLeft = Offset.Zero,
+            size = Size(fade, this.size.height),
+            blendMode = BlendMode.DstIn
+        )
+        if (end) drawRect(
+            brush = Brush.horizontalGradient(0f to Color.Black, 1f to Color.Transparent),
+            topLeft = Offset(this.size.width - fade, 0f),
+            size = Size(fade, this.size.height),
+            blendMode = BlendMode.DstIn
+        )
+    }
+
+/**
+ * A snackbar's [SnackbarVisuals], extended with [isError] so the host can tell a failure
+ * from a success without parsing the message text.
+ */
+data class AccessibleSnackbarVisuals(
+    override val message: String,
+    val isError: Boolean,
+    override val actionLabel: String? = null,
+    override val withDismissAction: Boolean = false,
+    override val duration: SnackbarDuration = SnackbarDuration.Short
+) : SnackbarVisuals
+
+/**
+ * Replaces the framework's one-size-fits-all grey pill: success and failure get their own
+ * icon and colour, and failures are announced immediately (an assertive live region) rather
+ * than waiting for a screen reader to happen to swipe onto them.
+ */
+@Composable
+fun AccessibleSnackbar(data: SnackbarData) {
+    val isError = (data.visuals as? AccessibleSnackbarVisuals)?.isError ?: false
+    val m = moneyColors
+    val bg = if (isError) m.negativeContainer else m.positiveContainer
+    val fg = if (isError) m.negative else m.positive
+    Surface(
+        modifier = Modifier
+            .padding(12.dp)
+            .semantics {
+                liveRegion = if (isError) LiveRegionMode.Assertive else LiveRegionMode.Polite
+            },
+        shape = MaterialTheme.shapes.medium,
+        color = bg,
+        shadowElevation = 6.dp
+    ) {
+        Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                if (isError) Icons.Default.ErrorOutline else Icons.Default.CheckCircleOutline,
+                null, Modifier.size(18.dp), tint = fg
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                data.visuals.message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = fg
+            )
+        }
+    }
 }
 

@@ -2,10 +2,12 @@ package dev.piyush.paisa.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.piyush.paisa.NotifPermRequest
@@ -81,24 +83,30 @@ private fun BudgetEditor(current: Budget?, spent: Double, onSave: (Double) -> Un
         color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Column(Modifier.padding(16.dp)) {
+            val submit = { onSave(text.replace(",", "").toDoubleOrNull() ?: 0.0) }
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it },
                 label = { Text("Budget amount") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                prefix = { Text("₹") },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(10.dp))
-            Button(onClick = {
-                onSave(text.replace(",", "").toDoubleOrNull() ?: 0.0)
-            }) { Text("Save") }
+            Button(onClick = submit) { Text("Save") }
 
             if (amountSet > 0) {
                 Spacer(Modifier.height(16.dp))
                 val over = spent > amountSet
                 SplitBar(
-                    segments = listOf((spent / amountSet).toFloat().coerceAtMost(1f) to (if (over) m.negative else m.positive)),
+                    segments = listOf(
+                        SplitSegment((spent / amountSet).toFloat().coerceAtMost(1f), if (over) m.negative else m.positive)
+                    ),
                     track = MaterialTheme.colorScheme.surfaceContainerHigh,
                     description = "${money(spent)} spent of ${money(amountSet)} budgeted."
                 )

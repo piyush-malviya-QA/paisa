@@ -6,12 +6,18 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.piyush.paisa.data.RawLog
@@ -55,7 +61,7 @@ fun MessageLogScreen(vm: Vm) {
     }
 
     LazyColumn(
-        Modifier.fillMaxSize(),
+        Modifier.fillMaxSize().fadingEdges(top = true, bottom = true),
         contentPadding = PaddingValues(horizontal = gutter, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -101,7 +107,7 @@ fun LogRow(l: RawLog) {
                 Modifier.padding(top = 5.dp).size(8.dp).clip(CircleShape).background(tint)
             )
             Spacer(Modifier.width(10.dp))
-            Column {
+            Column(Modifier.weight(1f)) {
                 Text(
                     "${l.sender}  ·  ${fmtDate.format(Date(l.ts))}",
                     style = MaterialTheme.typography.labelSmall,
@@ -117,6 +123,16 @@ fun LogRow(l: RawLog) {
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            // A visible cue that the row expands — it used to be discoverable only by
+            // accident.
+            Icon(
+                Icons.Default.ExpandMore, null,
+                Modifier
+                    .padding(start = 6.dp, top = 3.dp)
+                    .size(16.dp)
+                    .rotate(if (open) 180f else 0f),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
@@ -130,6 +146,7 @@ fun LogRow(l: RawLog) {
 private fun ManualSmsDialog(onDismiss: () -> Unit, onSubmit: (sender: String, body: String) -> Unit) {
     var sender by remember { mutableStateOf("") }
     var body by remember { mutableStateOf("") }
+    val bodyFocus = remember { FocusRequester() }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -147,13 +164,17 @@ private fun ManualSmsDialog(onDismiss: () -> Unit, onSubmit: (sender: String, bo
                 OutlinedTextField(
                     sender, { sender = it },
                     label = { Text("Sender, e.g. JD-HDFCBK-S") },
-                    singleLine = true, modifier = Modifier.fillMaxWidth()
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    keyboardActions = KeyboardActions(onNext = { bodyFocus.requestFocus() }),
+                    modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     body, { body = it },
                     label = { Text("Message text") },
-                    minLines = 3, maxLines = 6, modifier = Modifier.fillMaxWidth()
+                    minLines = 3, maxLines = 6,
+                    modifier = Modifier.fillMaxWidth().focusRequester(bodyFocus)
                 )
             }
         },
