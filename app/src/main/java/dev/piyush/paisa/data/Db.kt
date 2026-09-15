@@ -12,6 +12,12 @@ const val TYPE_BANK = "BANK"
 const val TYPE_CARD = "CARD"
 const val TYPE_FASTAG = "FASTAG"
 
+/**
+ * The [Learned.kind] reserved for "this shape of message is not a transaction".
+ * Every other value there is a real transaction kind the user picked in review.
+ */
+const val IGNORE = "IGNORE"
+
 @Entity(tableName = "accounts")
 data class Account(
     @PrimaryKey val id: String,          // e.g. "HDFC:1111:BANK"
@@ -170,6 +176,13 @@ interface PaisaDao {
      */
     @Query("UPDATE txns SET kind = :to WHERE accountId = :acc AND kind = :from")
     suspend fun remapKind(acc: String, from: String, to: String)
+    /**
+     * A message's signature is worked out in Kotlin and never stored, so matching
+     * one against history means reading the candidates back and comparing there.
+     * Scoping to a single sender keeps that set to one bank's messages.
+     */
+    @Query("SELECT * FROM txns WHERE sender = :sender")
+    suspend fun txnsBySender(sender: String): List<Txn>
 
     // anchors
     @Insert suspend fun addAnchor(a: ManualAnchor)
@@ -197,6 +210,19 @@ interface PaisaDao {
 
     // learned rules
     @Insert suspend fun addLearned(l: Learned)
+    /**
+     * Ignore rules ride in this same table under a reserved [kind], rather than
+     * in one of their own — a second table would have cost a schema version and
+     * a migration for what is the same thing: a correction the user made.
+     */
+    @Query("SELECT EXISTS(SELECT 1 FROM learned WHERE kind = 'IGNORE' AND senderTag = :sender AND signature = :sig)")
+    suspend fun isIgnored(sender: String, sig: String): Boolean
+    @Query("SELECT * FROM learned WHERE kind = 'IGNORE' ORDER BY id DESC")
+    fun ignoreRules(): Flow<List<Learned>>
+    @Query("SELECT * FROM learned WHERE kind = 'IGNORE'")
+    suspend fun ignoreRulesNow(): List<Learned>
+    @Query("DELETE FROM learned WHERE id = :id")
+    suspend fun deleteLearned(id: Long)
 
     // how many transactions each account has, used to pick a bank's main account
     @Query("SELECT accountId AS id, COUNT(*) AS n FROM txns WHERE accountId IS NOT NULL AND excluded = 0 GROUP BY accountId")

@@ -268,6 +268,12 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
         // Only messages newer than the cutoff become transactions.
         if (ts < cutoff()) return 0 to "older than the cutoff, not counted"
 
+        // A message the user has already told us is not a transaction. Checked
+        // ahead of the parser, because the whole point is that this message
+        // parses perfectly well - it just isn't money moving.
+        if (dao.isIgnored(sender, Signature.of(body)))
+            return 0 to "matches a message type you marked as not a transaction"
+
         val p = Parser.parse(sender, body)
             ?: return 0 to "not a transaction (promotion, OTP or notice)"
 

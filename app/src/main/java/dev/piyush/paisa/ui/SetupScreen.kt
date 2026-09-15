@@ -33,6 +33,7 @@ fun SetupScreen(
     ui: UiState,
     onOpenAccounts: () -> Unit,
     onOpenMessageLog: () -> Unit,
+    onOpenIgnored: () -> Unit,
     onOpenSecurity: () -> Unit,
     onOpenSubscriptions: () -> Unit,
     onOpenBudgets: () -> Unit,
@@ -40,6 +41,7 @@ fun SetupScreen(
 ) {
     val scanning by vm.scanning.collectAsState()
     val logCount by vm.logs.collectAsState()
+    val ignoredCount by vm.ignoreRules.collectAsState()
     var confirmClearTxns by remember { mutableStateOf(false) }
 
     if (confirmClearTxns) {
@@ -138,6 +140,15 @@ fun SetupScreen(
                 title = "Message log",
                 subtitle = "${logCount.size} messages",
                 onClick = onOpenMessageLog
+            )
+        }
+        item {
+            EntryPointRow(
+                icon = Icons.Default.Block,
+                title = "Ignored message types",
+                subtitle = if (ignoredCount.isEmpty()) "Nothing ignored yet"
+                else "${ignoredCount.size} kind(s) of message skipped",
+                onClick = onOpenIgnored
             )
         }
 

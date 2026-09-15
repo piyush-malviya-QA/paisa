@@ -42,6 +42,7 @@ private data class Tab(val label: String, val icon: ImageVector, val selected: I
 private enum class SetupSub(val title: String) {
     ACCOUNTS("Manage accounts"),
     MESSAGE_LOG("Message log"),
+    IGNORED("Ignored message types"),
     SECURITY("Security"),
     SUBSCRIPTIONS("Subscriptions"),
     BUDGETS("Budgets")
@@ -143,7 +144,17 @@ fun App() {
     }
     LaunchedEffect(snackbarEvent) {
         snackbarEvent?.let {
-            snackbar.showSnackbar(AccessibleSnackbarVisuals(it.message, it.isError))
+            val result = snackbar.showSnackbar(
+                AccessibleSnackbarVisuals(
+                    it.message, it.isError,
+                    actionLabel = it.actionLabel,
+                    // An undo the user never sees is no undo at all - a snackbar
+                    // carrying one stays up long enough to be read and reached.
+                    duration = if (it.actionLabel != null) SnackbarDuration.Long
+                    else SnackbarDuration.Short
+                )
+            )
+            if (result == SnackbarResult.ActionPerformed) it.onAction?.invoke()
             vm.clearMsg()
         }
     }
@@ -246,6 +257,7 @@ fun App() {
                     else -> when (setupSub) {
                         SetupSub.ACCOUNTS -> ManageAccountsScreen(vm, ui)
                         SetupSub.MESSAGE_LOG -> MessageLogScreen(vm)
+                        SetupSub.IGNORED -> IgnoredScreen(vm)
                         SetupSub.SECURITY -> SecurityScreen(vm, ui)
                         SetupSub.SUBSCRIPTIONS -> SubscriptionsScreen(vm, ui)
                         SetupSub.BUDGETS -> BudgetScreen(vm, ui, notifPerms)
@@ -253,6 +265,7 @@ fun App() {
                             vm, ui,
                             onOpenAccounts = { setupSub = SetupSub.ACCOUNTS },
                             onOpenMessageLog = { setupSub = SetupSub.MESSAGE_LOG },
+                            onOpenIgnored = { setupSub = SetupSub.IGNORED },
                             onOpenSecurity = { setupSub = SetupSub.SECURITY },
                             onOpenSubscriptions = { setupSub = SetupSub.SUBSCRIPTIONS },
                             onOpenBudgets = { setupSub = SetupSub.BUDGETS }

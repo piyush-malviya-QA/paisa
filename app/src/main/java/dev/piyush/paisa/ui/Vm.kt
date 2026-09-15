@@ -41,8 +41,17 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
     // once and kept, rather than on every database change.
     private val payeeCache = PayeeCache()
 
-    /** A message for the snackbar, tagged so the host can style success apart from failure. */
-    data class SnackbarEvent(val message: String, val isError: Boolean = false)
+    /**
+     * A message for the snackbar, tagged so the host can style success apart from
+     * failure. [onAction] turns it into an offer rather than a notice - an Undo
+     * behind a change that touched more rows than the one the user tapped.
+     */
+    data class SnackbarEvent(
+        val message: String,
+        val isError: Boolean = false,
+        val actionLabel: String? = null,
+        val onAction: (() -> Unit)? = null
+    )
 
     private val _snackbarEvent = MutableStateFlow<SnackbarEvent?>(null)
     val snackbarEvent: StateFlow<SnackbarEvent?> = _snackbarEvent
@@ -55,6 +64,7 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
     val subscriptions = dao.subscriptions().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val inactiveSubscriptions = dao.inactiveSubscriptions().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val budgets = dao.budgets().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val ignoreRules = dao.ignoreRules().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val ui: StateFlow<UiState> =
         combine(dao.accounts(), dao.allAsc(), dao.anchors(), dao.budgets()) { accs, txns, anchors, budgets ->
@@ -395,17 +405,81 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
                 needsReview = false, confidence = 1.0, ruleId = t.ruleId ?: "USER"
             ))
             dao.addLearned(Learned(
-                senderTag = t.sender, signature = signature(t.body),
+                senderTag = t.sender, signature = Signature.of(t.body),
                 kind = kind, accountId = accountId
             ))
         }
 
-    fun ignore(t: Txn) = viewModelScope.launch(Dispatchers.IO) {
+    /**
+     * Drops one transaction out of every list and balance without teaching the
+     * app anything. For a one-off the parser got wrong, where the next message
+     * of the same shape is perfectly likely to be real.
+     *
+     * A hide rather than a delete, here and everywhere below: the row carries the
+     * `smsKey` fingerprint that stops [Repo.backfill] importing that message a
+     * second time, so deleting it would hand the next inbox rescan a clean slate
+     * and bring the transaction straight back.
+     */
+    fun remove(t: Txn) = viewModelScope.launch(Dispatchers.IO) {
         dao.updateTxn(t.copy(excluded = true, needsReview = false))
+        _snackbarEvent.value = SnackbarEvent(
+            "Removed.",
+            actionLabel = "Undo",
+            onAction = { restore(listOf(t)) }
+        )
     }
 
-    private fun signature(body: String): String =
-        body.replace(Regex("""\s+"""), " ")
-            .replace(Regex("""(?<![A-Za-z])[\d][\d,.]*"""), "#")
-            .take(90)
+    /**
+     * Marks a message as one that is not money moving, and remembers the shape of
+     * it. Everything already recorded from the same template goes with it, and
+     * the next one to arrive is skipped at ingest - see [PaisaDao.isIgnored].
+     *
+     * The rows are snapshotted whole rather than by id so an undo puts back
+     * exactly what was there, `needsReview` included, instead of quietly
+     * resolving a row that was still waiting in the review queue.
+     */
+    fun notATransaction(t: Txn) = viewModelScope.launch(Dispatchers.IO) {
+        val sig = Signature.of(t.body)
+        val ruleIsNew = !dao.isIgnored(t.sender, sig)
+        if (ruleIsNew) {
+            dao.addLearned(
+                Learned(senderTag = t.sender, signature = sig, kind = IGNORE, accountId = "")
+            )
+        }
+        val hidden = dao.txnsBySender(t.sender)
+            .filter { !it.excluded && Signature.of(it.body) == sig }
+        hidden.forEach { dao.updateTxn(it.copy(excluded = true, needsReview = false)) }
+
+        val others = hidden.size - 1
+        _snackbarEvent.value = SnackbarEvent(
+            if (others > 0)
+                "Removed, along with $others similar ${if (others == 1) "message" else "messages"}. " +
+                        "New ones will be skipped."
+            else "Removed. Messages like this one will be skipped from now on.",
+            actionLabel = "Undo",
+            onAction = { restore(hidden, if (ruleIsNew) t.sender to sig else null) }
+        )
+    }
+
+    /**
+     * Forgets a rule and brings back what it hid, so the ignored-messages list is
+     * a real way out and not just a record of what was done.
+     */
+    fun deleteIgnoreRule(rule: Learned) = viewModelScope.launch(Dispatchers.IO) {
+        dao.deleteLearned(rule.id)
+        dao.txnsBySender(rule.senderTag)
+            .filter { it.excluded && Signature.of(it.body) == rule.signature }
+            .forEach { dao.updateTxn(it.copy(excluded = false)) }
+        _snackbarEvent.value = SnackbarEvent("Rule removed. Messages like it count again.")
+    }
+
+    /** Puts hidden rows back as they were, and drops the rule that hid them. */
+    private fun restore(rows: List<Txn>, rule: Pair<String, String>? = null) =
+        viewModelScope.launch(Dispatchers.IO) {
+            rows.forEach { dao.updateTxn(it) }
+            rule?.let { (sender, sig) ->
+                dao.ignoreRulesNow().filter { it.senderTag == sender && it.signature == sig }
+                    .forEach { dao.deleteLearned(it.id) }
+            }
+        }
 }

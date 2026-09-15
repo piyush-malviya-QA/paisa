@@ -188,7 +188,7 @@ fun ReviewCard(t: Txn, vm: Vm, ui: UiState) {
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)
                 ) { Text("Save") }
                 OutlinedButton(
-                    onClick = { vm.ignore(t) },
+                    onClick = { vm.notATransaction(t) },
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)
                 ) { Text("Not a transaction") }
             }

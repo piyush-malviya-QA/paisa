@@ -60,7 +60,9 @@ fun TxnScreen(vm: Vm, ui: UiState) {
     val subs by vm.subscriptions.collectAsState()
     val subscribedTxnIds = remember(subs) { subs.map { it.txnId }.toSet() }
     var filter by remember { mutableStateOf<String?>(null) }
+    var menuTxn by remember { mutableStateOf<Txn?>(null) }
     var markDialogTxn by remember { mutableStateOf<Txn?>(null) }
+    var confirmIgnoreTxn by remember { mutableStateOf<Txn?>(null) }
     val names = ui.allAccounts.associate { it.id to it.name }
     val effective = ui.allAccounts.associate { it.id to (it.linkedTo ?: it.id) }
     val list = remember(all, filter) {
@@ -68,6 +70,36 @@ fun TxnScreen(vm: Vm, ui: UiState) {
         else all.filter { (effective[it.accountId] ?: it.accountId) == filter }
     }
     val days = remember(list) { list.groupBy { Insights.startOfDay(it.ts) }.toList().sortedByDescending { it.first } }
+
+    menuTxn?.let { t ->
+        TxnOptionsSheet(
+            t = t,
+            isSubscription = subscribedTxnIds.contains(t.id),
+            onDismiss = { menuTxn = null },
+            onMarkSubscription = {
+                menuTxn = null
+                // Opening the mark dialog on an already-marked row led to an insert
+                // against a unique txnId index, which threw and took the app down.
+                if (subscribedTxnIds.contains(t.id)) vm.alreadyMarkedNote()
+                else markDialogTxn = t
+            },
+            onRemove = { menuTxn = null; vm.remove(t) },
+            onNotATransaction = { menuTxn = null; confirmIgnoreTxn = t }
+        )
+    }
+
+    confirmIgnoreTxn?.let { t ->
+        ConfirmDialog(
+            title = "Not a transaction?",
+            body = "Paisa will hide this, hide anything it already recorded from the " +
+                    "same kind of message, and skip the next one ${t.sender} sends.\n\n" +
+                    "You can undo this, or change your mind later under " +
+                    "Setup, Ignored message types.\n\n${t.body}",
+            confirmText = "Not a transaction",
+            onDismiss = { confirmIgnoreTxn = null },
+            onConfirm = { confirmIgnoreTxn = null; vm.notATransaction(t) }
+        )
+    }
 
     markDialogTxn?.let { t ->
         MarkSubscriptionDialog(
@@ -95,15 +127,10 @@ fun TxnScreen(vm: Vm, ui: UiState) {
             days.forEach { (day, rows) ->
                 stickyHeader(key = day) { DayHeader(day, rows) }
                 items(rows, key = { it.id }) { t ->
-                    val alreadyMarked = t.id in subscribedTxnIds
                     TxnRow(
                         t, names[t.accountId],
-                        isSubscription = alreadyMarked,
-                        // Opening the mark dialog on an already-marked row led to an insert
-                        // against a unique txnId index, which threw and took the app down.
-                        onLongPress = {
-                            if (alreadyMarked) vm.alreadyMarkedNote() else markDialogTxn = t
-                        }
+                        isSubscription = t.id in subscribedTxnIds,
+                        onLongPress = { menuTxn = t }
                     )
                 }
             }
@@ -381,6 +408,82 @@ fun AccountFilterRow(ui: UiState, sel: String?, onSel: (String?) -> Unit) {
         item { FilterChip(sel == null, { onSel(null) }, { Text("All") }) }
         items(visible, key = { it.id }) { a ->
             FilterChip(sel == a.id, { onSel(a.id) }, { Text(a.name) })
+        }
+    }
+}
+
+/**
+ * What can be done to one transaction. A dialog rather than a bottom sheet, to
+ * match every other choice the app puts in front of the user.
+ *
+ * "Remove" and "Not a transaction" look alike and are not: the first drops this
+ * row, the second teaches the app the shape of the message so the next one like
+ * it never arrives as money. The subtitles carry that difference, because the
+ * labels alone cannot.
+ */
+@Composable
+private fun TxnOptionsSheet(
+    t: Txn,
+    isSubscription: Boolean,
+    onDismiss: () -> Unit,
+    onMarkSubscription: () -> Unit,
+    onRemove: () -> Unit,
+    onNotATransaction: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(t.party ?: "This transaction") },
+        text = {
+            Column {
+                OptionRow(
+                    Icons.Default.Autorenew,
+                    if (isSubscription) "Already a subscription" else "Mark as a subscription",
+                    "Track it as a recurring payment.",
+                    onMarkSubscription
+                )
+                OptionRow(
+                    Icons.Default.VisibilityOff,
+                    "Remove this one",
+                    "Takes it out of your lists and balances. Similar messages still count.",
+                    onRemove
+                )
+                OptionRow(
+                    Icons.Default.Block,
+                    "Not a transaction",
+                    "Also stops messages like this one being counted in future.",
+                    onNotATransaction
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+private fun OptionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth()
+            .clickable(onClickLabel = title, role = Role.Button, onClick = onClick)
+            .heightIn(min = 56.dp)
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

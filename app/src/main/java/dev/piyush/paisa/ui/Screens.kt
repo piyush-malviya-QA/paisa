@@ -339,9 +339,22 @@ fun AccessibleSnackbar(data: SnackbarData) {
             Spacer(Modifier.width(10.dp))
             Text(
                 data.visuals.message,
+                Modifier.weight(1f, fill = false),
                 style = MaterialTheme.typography.bodyMedium,
                 color = fg
             )
+            // An action is only ever an offer to undo something that already
+            // happened, so it sits after the message rather than in front of it.
+            data.visuals.actionLabel?.let { label ->
+                Spacer(Modifier.width(8.dp))
+                TextButton(
+                    onClick = { data.performAction() },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = fg)
+                ) {
+                    Text(label, style = MaterialTheme.typography.labelLarge)
+                }
+            }
         }
     }
 }
