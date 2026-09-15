@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -17,6 +18,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,8 +63,10 @@ fun MessageLogScreen(vm: Vm) {
         )
     }
 
+    val listScroll = rememberLazyListState()
     LazyColumn(
-        Modifier.fillMaxSize().fadingEdges(top = true, bottom = true),
+        Modifier.fillMaxSize().fadingEdges(listScroll),
+        state = listScroll,
         contentPadding = PaddingValues(horizontal = gutter, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -98,7 +103,10 @@ fun LogRow(l: RawLog) {
     val good = l.outcome.startsWith("saved") || l.outcome.startsWith("balance")
     val tint = if (good) m.positive else m.caution
     Surface(
-        Modifier.fillMaxWidth().clickable { open = !open },
+        Modifier
+            .fillMaxWidth()
+            .clickable { open = !open }
+            .semantics { stateDescription = if (open) "Expanded" else "Collapsed" },
         shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {

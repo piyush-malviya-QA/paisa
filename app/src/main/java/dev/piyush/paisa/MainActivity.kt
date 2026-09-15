@@ -9,6 +9,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -21,6 +23,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -205,12 +209,26 @@ fun App() {
                         selected = selected,
                         onClick = { if (tab != i) setupSub = null; tab = i },
                         icon = {
+                            // No contentDescription: the visible label below is already
+                            // part of this item's semantics, and naming the icon too made
+                            // a screen reader say every tab's name twice.
                             val icon = if (selected) t.selected else t.icon
                             if (i == 3 && ui.reviewCount > 0)
-                                BadgedBox(badge = { Badge { Text(ui.reviewCount.toString()) } }) {
-                                    Icon(icon, t.label)
+                                BadgedBox(badge = {
+                                    Badge {
+                                        Text(
+                                            ui.reviewCount.toString(),
+                                            modifier = Modifier.semantics {
+                                                contentDescription =
+                                                    if (ui.reviewCount == 1) "1 message needs review"
+                                                    else "${ui.reviewCount} messages need review"
+                                            }
+                                        )
+                                    }
+                                }) {
+                                    Icon(icon, null)
                                 }
-                            else Icon(icon, t.label)
+                            else Icon(icon, null)
                         },
                         label = { Text(t.label, style = MaterialTheme.typography.labelSmall) }
                     )
@@ -277,60 +295,67 @@ fun rememberNotificationPermissionRequest(): NotifPermRequest {
 
 @Composable
 fun PermissionGate(onAsk: () -> Unit) {
-    Box(Modifier.fillMaxSize().padding(28.dp), Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(
-                Modifier.size(88.dp).clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                Alignment.Center
+    // Scrollable, not a centred box: at a large font scale the button used to sit below
+    // the bottom of the screen on the one screen the app cannot get past without.
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            Modifier.size(88.dp).clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primaryContainer),
+            Alignment.Center
+        ) {
+            Icon(
+                Icons.Default.Sms, null, Modifier.size(38.dp),
+                tint = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+        }
+        Spacer(Modifier.height(24.dp))
+        Text(
+            "Paisa reads your bank SMS",
+            style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.heading()
+        )
+        Spacer(Modifier.height(14.dp))
+        Text(
+            "It reads your inbox once to find your accounts and cards. " +
+                    "After that it logs every new transaction on its own. " +
+                    "A balance the inbox never states, you can just type in.",
+            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(20.dp))
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.secondaryContainer
+        ) {
+            Row(
+                Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    Icons.Default.Sms, null, Modifier.size(38.dp),
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                    Icons.Default.Lock, null, Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "No internet permission. Your data stays on this phone.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
                 )
             }
-            Spacer(Modifier.height(24.dp))
-            Text(
-                "Paisa reads your bank SMS",
-                style = MaterialTheme.typography.headlineSmall,
-                modifier = Modifier.heading()
-            )
-            Spacer(Modifier.height(14.dp))
-            Text(
-                "It reads your inbox once to find your accounts and cards. " +
-                        "After that it logs every new transaction on its own. " +
-                        "A balance the inbox never states, you can just type in.",
-                textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(20.dp))
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.secondaryContainer
-            ) {
-                Row(
-                    Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        Icons.Default.Lock, null, Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        "No internet permission. Your data stays on this phone.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
-                }
-            }
-            Spacer(Modifier.height(24.dp))
-            Button(
-                onClick = onAsk,
-                contentPadding = PaddingValues(horizontal = 26.dp, vertical = 14.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Allow SMS access") }
         }
+        Spacer(Modifier.height(24.dp))
+        Button(
+            onClick = onAsk,
+            contentPadding = PaddingValues(horizontal = 26.dp, vertical = 14.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Allow SMS access") }
     }
 }

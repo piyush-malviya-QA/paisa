@@ -3,6 +3,7 @@ package dev.piyush.paisa.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,7 +24,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.graphicsLayer
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -71,6 +72,13 @@ fun amount(v: Double?): String =
 @Composable
 fun maskedMoney(v: Double?): String =
     if (LocalAmountsVisible.current) money(v) else "••••"
+
+/**
+ * [maskedMoney] for callers that cannot be composable — a string built inside a
+ * `buildList` or `joinToString` lambda, or a chart's spoken description. Read
+ * [LocalAmountsVisible] once into [visible] at the top of the composable and pass it down.
+ */
+fun money(v: Double?, visible: Boolean): String = if (visible) money(v) else "••••"
 
 internal val gutter = 16.dp
 
@@ -224,45 +232,54 @@ internal fun FieldLabel(t: String) {
 fun Modifier.heading(): Modifier = semantics { heading() }
 
 /**
- * Fades the requested edges of a scrolling container to signal there's more content past
- * them — a plain `LazyColumn`/`LazyRow` otherwise just stops at the frame with no cue either
- * way. `start`/`end` are drawn as left/right; this app has no right-to-left layout to support.
+ * Fades the edges of a scrolling container to signal there's more content past them — a
+ * plain `LazyColumn`/`LazyRow` otherwise just stops at the frame with no cue either way.
+ *
+ * The fade follows [state], so an edge is only dimmed when there is genuinely something
+ * beyond it. The earlier version faded unconditionally, which left a chip row that fits on
+ * screen looking like its last chip was cut off, and dimmed the top of a list already
+ * scrolled to the top. `canScroll*` is snapshot-backed, so the draw re-runs as it changes.
+ *
+ * Horizontal fades are drawn left/right; this app has no right-to-left layout to support.
  */
 fun Modifier.fadingEdges(
-    top: Boolean = false,
-    bottom: Boolean = false,
-    start: Boolean = false,
-    end: Boolean = false,
+    state: ScrollableState,
+    horizontal: Boolean = false,
     size: Dp = 24.dp
 ): Modifier = this
     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
     .drawWithContent {
         drawContent()
         val fade = size.toPx()
-        if (top) drawRect(
-            brush = Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black),
-            topLeft = Offset.Zero,
-            size = Size(this.size.width, fade),
-            blendMode = BlendMode.DstIn
-        )
-        if (bottom) drawRect(
-            brush = Brush.verticalGradient(0f to Color.Black, 1f to Color.Transparent),
-            topLeft = Offset(0f, this.size.height - fade),
-            size = Size(this.size.width, fade),
-            blendMode = BlendMode.DstIn
-        )
-        if (start) drawRect(
-            brush = Brush.horizontalGradient(0f to Color.Transparent, 1f to Color.Black),
-            topLeft = Offset.Zero,
-            size = Size(fade, this.size.height),
-            blendMode = BlendMode.DstIn
-        )
-        if (end) drawRect(
-            brush = Brush.horizontalGradient(0f to Color.Black, 1f to Color.Transparent),
-            topLeft = Offset(this.size.width - fade, 0f),
-            size = Size(fade, this.size.height),
-            blendMode = BlendMode.DstIn
-        )
+        val more = state.canScrollForward
+        val before = state.canScrollBackward
+        if (horizontal) {
+            if (before) drawRect(
+                brush = Brush.horizontalGradient(0f to Color.Transparent, 1f to Color.Black),
+                topLeft = Offset.Zero,
+                size = Size(fade, this.size.height),
+                blendMode = BlendMode.DstIn
+            )
+            if (more) drawRect(
+                brush = Brush.horizontalGradient(0f to Color.Black, 1f to Color.Transparent),
+                topLeft = Offset(this.size.width - fade, 0f),
+                size = Size(fade, this.size.height),
+                blendMode = BlendMode.DstIn
+            )
+        } else {
+            if (before) drawRect(
+                brush = Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black),
+                topLeft = Offset.Zero,
+                size = Size(this.size.width, fade),
+                blendMode = BlendMode.DstIn
+            )
+            if (more) drawRect(
+                brush = Brush.verticalGradient(0f to Color.Black, 1f to Color.Transparent),
+                topLeft = Offset(0f, this.size.height - fade),
+                size = Size(this.size.width, fade),
+                blendMode = BlendMode.DstIn
+            )
+        }
     }
 
 /**

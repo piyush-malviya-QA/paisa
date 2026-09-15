@@ -19,9 +19,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import dev.piyush.paisa.data.*
 
@@ -155,7 +157,6 @@ fun ConfirmDialog(
     // Cancel is the reversible choice, so keyboard/switch-access focus starts there rather
     // than on the destructive action.
     val cancelFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { cancelFocus.requestFocus() }
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Default.DeleteOutline, null, tint = MaterialTheme.colorScheme.error) },
@@ -171,6 +172,10 @@ fun ConfirmDialog(
             ) { Text(confirmText) }
         },
         dismissButton = {
+            // The request has to live inside the dialog's own composition: an AlertDialog
+            // composes into a separate window, so an effect in the caller can fire before
+            // this node exists and requestFocus() then throws.
+            LaunchedEffect(Unit) { runCatching { cancelFocus.requestFocus() } }
             TextButton(
                 onClick = onDismiss,
                 modifier = Modifier.focusRequester(cancelFocus)
@@ -317,7 +322,11 @@ fun ExpanderHeader(
 ) {
     val chevron by animateFloatAsState(if (open) 180f else 0f, label = "chevron")
     Row(
-        Modifier.fillMaxWidth().clickable { onToggle() }.padding(16.dp),
+        Modifier
+            .fillMaxWidth()
+            .clickable { onToggle() }
+            .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }
+            .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {

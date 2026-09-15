@@ -144,22 +144,10 @@ fun AccountCard(row: AccountRow, vm: Vm) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
-                            onClick = { balancePerms(true) { vm.askBalance(a, byCall = true) } },
-                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)
-                        ) { Text("Ask bank") }
-                        OutlinedButton(
-                            onClick = { askBalance = true },
-                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)
-                        ) { Text("Type it") }
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Ask bank is free and needs no typing — recommended.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Button(
+                        onClick = { askBalance = true },
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)
+                    ) { Text("Type it") }
                 }
             }
 
@@ -169,13 +157,13 @@ fun AccountCard(row: AccountRow, vm: Vm) {
                     Spacer(Modifier.height(10.dp))
                     InfoLine("Transactions counted", s.txnCount.toString())
                     if (isCard) {
-                        InfoLine("Spent this cycle", money(s.spentThisPeriod))
+                        InfoLine("Spent this cycle", maskedMoney(s.spentThisPeriod))
                         if (s.availableLimit != null)
                             InfoLine("Bank stated available limit", maskedMoney(s.availableLimit))
                         if (a.creditLimit != null)
                             InfoLine("Credit limit", maskedMoney(a.creditLimit))
                     } else {
-                        InfoLine("Money out (all time)", money(s.spentThisPeriod))
+                        InfoLine("Money out (all time)", maskedMoney(s.spentThisPeriod))
                     }
                     if (s.anchorTs != null)
                         InfoLine("Balance last confirmed", fmtDate.format(Date(s.anchorTs)))
@@ -196,16 +184,16 @@ fun AccountCard(row: AccountRow, vm: Vm) {
                                 Spacer(Modifier.height(4.dp))
                                 s.drifts.takeLast(3).forEach {
                                     Text(
-                                        "${fmtDay.format(Date(it.ts))}    ${money(it.amount)}",
+                                        "${fmtDay.format(Date(it.ts))}    ${maskedMoney(it.amount)}",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = m.caution.copy(alpha = 0.9f)
+                                        color = m.caution
                                     )
                                 }
                                 Spacer(Modifier.height(4.dp))
                                 Text(
                                     "This means an SMS never arrived, or you used cash.",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = m.caution.copy(alpha = 0.85f)
+                                    color = m.caution
                                 )
                             }
                         }
@@ -218,27 +206,17 @@ fun AccountCard(row: AccountRow, vm: Vm) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
-                            onClick = { balancePerms(true) { vm.askBalance(a, byCall = true) } },
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
-                        ) {
-                            Icon(Icons.Default.Call, null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Missed call")
-                        }
-                        OutlinedButton(
-                            onClick = { balancePerms(false) { vm.askBalance(a, byCall = false) } },
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
-                        ) { Text("SMS") }
-                        OutlinedButton(
-                            onClick = { askBalance = true },
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
-                        ) { Text("Type it") }
+                    Button(
+                        onClick = { askBalance = true },
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
+                        Icon(Icons.Default.EditNote, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Type it")
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "A missed call is free at every bank. The reply lands here on its own.",
+                        "Open your bank app and type the balance you see there.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

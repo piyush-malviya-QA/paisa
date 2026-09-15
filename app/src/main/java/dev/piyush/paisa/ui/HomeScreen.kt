@@ -173,7 +173,7 @@ fun HeroBalance(ui: UiState) {
                                     Text(
                                         "•••• ${a.last4}",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = cs.onPrimaryContainer.copy(alpha = 0.7f)
+                                        color = cs.onPrimaryContainer.copy(alpha = 0.8f)
                                     )
                                 }
                                 Spacer(Modifier.width(8.dp))
@@ -190,7 +190,7 @@ fun HeroBalance(ui: UiState) {
                                         Text(
                                             if (s.status == BalStatus.ESTIMATED) "estimated" else "needs balance",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = cs.onPrimaryContainer.copy(alpha = 0.7f)
+                                            color = cs.onPrimaryContainer.copy(alpha = 0.8f)
                                         )
                                     }
                                 }
@@ -227,7 +227,7 @@ fun CardOutstandingCard(ui: UiState) {
                 Text(
                     "Across ${ui.cards.size} " + if (ui.cards.size == 1) "card" else "cards",
                     style = MaterialTheme.typography.bodySmall,
-                    color = cs.onSurfaceVariant.copy(alpha = 0.75f)
+                    color = cs.onSurfaceVariant
                 )
             }
             Text(
@@ -261,7 +261,7 @@ fun ReviewBanner(count: Int, onGoReview: () -> Unit) {
                 Text(
                     "Fix one and the app remembers it",
                     style = MaterialTheme.typography.bodySmall,
-                    color = m.caution.copy(alpha = 0.85f)
+                    color = m.caution
                 )
             }
             Icon(Icons.Default.ChevronRight, null, tint = m.caution)
@@ -321,6 +321,7 @@ private fun percent(v: Double): String = "${kotlin.math.round(v * 100).toInt()}%
 @Composable
 private fun MonthPulse(ins: InsightData, monthlyBudget: Double?) {
     val m = moneyColors
+    val show = LocalAmountsVisible.current
     val base = ins.spendSameDaysLastMonth
     val diff = ins.spendThisMonth - base
     val overBudget = monthlyBudget != null && ins.spendThisMonth > monthlyBudget
@@ -329,8 +330,8 @@ private fun MonthPulse(ins: InsightData, monthlyBudget: Double?) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 if (monthlyBudget != null)
-                    "${money(ins.spendThisMonth)} / ${money(monthlyBudget)}"
-                else money(ins.spendThisMonth),
+                    "${money(ins.spendThisMonth, show)} / ${money(monthlyBudget, show)}"
+                else money(ins.spendThisMonth, show),
                 Modifier.weight(1f),
                 style = MaterialTheme.typography.headlineMedium,
                 color = when {
@@ -354,11 +355,11 @@ private fun MonthPulse(ins: InsightData, monthlyBudget: Double?) {
         Footnote(
             when {
                 monthlyBudget != null && overBudget ->
-                    "${money(ins.spendThisMonth - monthlyBudget)} over your monthly budget"
+                    "${money(ins.spendThisMonth - monthlyBudget, show)} over your monthly budget"
                 monthlyBudget != null ->
-                    "${money(monthlyBudget - ins.spendThisMonth)} left of your monthly budget"
+                    "${money(monthlyBudget - ins.spendThisMonth, show)} left of your monthly budget"
                 ins.hasLastMonth && base > 0 ->
-                    "Against ${money(base)} by this day last month"
+                    "Against ${money(base, show)} by this day last month"
                 else -> "Money out so far"
             }
         )
@@ -373,23 +374,23 @@ private fun MonthPulse(ins: InsightData, monthlyBudget: Double?) {
                 SplitSegment(if (whole > 0) (income / whole).toFloat() else 0f, m.positive)
             ),
             track = MaterialTheme.colorScheme.surfaceContainerHigh,
-            description = "Out ${money(out)}. In ${money(income)}."
+            description = "Out ${money(out, show)}. In ${money(income, show)}."
         )
         Spacer(Modifier.height(10.dp))
         Row {
             Column(Modifier.weight(1f)) {
                 LegendDot(m.negative, "Out")
-                Text(money(out), style = numberStyle, color = m.negative)
+                Text(money(out, show), style = numberStyle, color = m.negative)
             }
             Column(Modifier.weight(1f)) {
                 LegendDot(m.positive, "In")
-                Text(money(income), style = numberStyle, color = m.positive)
+                Text(money(income, show), style = numberStyle, color = m.positive)
             }
             Column(Modifier.weight(1f)) {
                 LegendDot(MaterialTheme.colorScheme.onSurfaceVariant, "Net")
                 val net = income - out
                 Text(
-                    (if (net >= 0) "+" else "") + money(net),
+                    (if (net >= 0) "+" else "") + money(net, show),
                     style = numberStyle,
                     color = if (net >= 0) m.positive else m.negative
                 )
@@ -397,7 +398,7 @@ private fun MonthPulse(ins: InsightData, monthlyBudget: Double?) {
         }
 
         val extras = buildList {
-            ins.projectedMonthEnd?.let { add("On this pace the month ends at ${money(it)}.") }
+            ins.projectedMonthEnd?.let { add("On this pace the month ends at ${money(it, show)}.") }
             if (ins.noSpendDays > 0) {
                 add(
                     if (ins.noSpendDays == 1) "1 day with no spending."
@@ -405,7 +406,7 @@ private fun MonthPulse(ins: InsightData, monthlyBudget: Double?) {
                 )
             }
             ins.biggest?.let { b ->
-                add("Biggest single payment ${money(b.amount)} on ${fmtDay.format(Date(b.ts))}.")
+                add("Biggest single payment ${money(b.amount, show)} on ${fmtDay.format(Date(b.ts))}.")
             }
             if (ins.internalTransfersExcluded > 0) {
                 add(
@@ -427,6 +428,7 @@ private fun MonthPulse(ins: InsightData, monthlyBudget: Double?) {
 @Composable
 private fun TrendCard(ins: InsightData) {
     val m = moneyColors
+    val show = LocalAmountsVisible.current
     val faded = MaterialTheme.colorScheme.onSurfaceVariant
 
     val ahead = ins.spendThisMonth - ins.spendSameDaysLastMonth
@@ -437,8 +439,8 @@ private fun TrendCard(ins: InsightData) {
             span = ins.daysThisMonth,
             currentColor = m.negative,
             previousColor = faded,
-            description = "Running spend. This month ${money(ins.spendThisMonth)}. " +
-                    "Last month ended at ${money(ins.spendLastMonthFull)}."
+            description = "Running spend. This month ${money(ins.spendThisMonth, show)}. " +
+                    "Last month ended at ${money(ins.spendLastMonthFull, show)}."
         )
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -447,8 +449,8 @@ private fun TrendCard(ins: InsightData) {
         }
         Spacer(Modifier.height(8.dp))
         Footnote(
-            if (ahead >= 0) "${money(ahead)} ahead of last month at this point."
-            else "${money(-ahead)} behind last month at this point."
+            if (ahead >= 0) "${money(ahead, show)} ahead of last month at this point."
+            else "${money(-ahead, show)} behind last month at this point."
         )
     }
 }
@@ -480,12 +482,13 @@ private fun PayeeRow(name: String, value: String, share: Float, sub: String?, co
 @Composable
 private fun TopPayeesCard(ins: InsightData) {
     val m = moneyColors
+    val show = LocalAmountsVisible.current
     val peak = ins.topPayees.maxOf { it.total }
     InsightCard("Top payees", "this month") {
         ins.topPayees.forEach { p ->
             PayeeRow(
                 name = p.payee.name,
-                value = money(p.total),
+                value = money(p.total, show),
                 share = if (peak > 0) (p.total / peak).toFloat() else 0f,
                 sub = if (p.count > 1)
                     "${p.count} payments, last on ${fmtDay.format(Date(p.lastTs))}"
@@ -510,6 +513,7 @@ private fun TopPayeesCard(ins: InsightData) {
 @Composable
 private fun MoversCard(ins: InsightData) {
     val m = moneyColors
+    val show = LocalAmountsVisible.current
     InsightCard("Biggest changes", "vs last month") {
         ins.movers.forEach { mv ->
             val up = mv.delta >= 0
@@ -540,11 +544,11 @@ private fun MoversCard(ins: InsightData) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Footnote("${money(mv.before)} to ${money(mv.now)}")
+                    Footnote("${money(mv.before, show)} to ${money(mv.now, show)}")
                 }
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    (if (up) "+" else "-") + money(kotlin.math.abs(mv.delta)),
+                    (if (up) "+" else "-") + money(kotlin.math.abs(mv.delta), show),
                     style = numberStyle,
                     color = tint
                 )
@@ -557,6 +561,7 @@ private fun MoversCard(ins: InsightData) {
 @Composable
 private fun RepeatsCard(ins: InsightData) {
     val m = moneyColors
+    val show = LocalAmountsVisible.current
     InsightCard("Repeat payments", "${ins.repeats.size}") {
         ins.repeats.take(5).forEach { r ->
             val missed = ins.missedRepeats.any { it.payee.key == r.payee.key }
@@ -597,7 +602,7 @@ private fun RepeatsCard(ins: InsightData) {
                     )
                 }
                 Spacer(Modifier.width(8.dp))
-                Text(money(r.typical), style = numberStyle)
+                Text(money(r.typical, show), style = numberStyle)
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -609,12 +614,13 @@ private fun RepeatsCard(ins: InsightData) {
 @Composable
 private fun SourcesCard(ins: InsightData) {
     val m = moneyColors
+    val show = LocalAmountsVisible.current
     val peak = ins.topSources.maxOf { it.total }
     InsightCard("Who paid you", "this month") {
         ins.topSources.forEach { p ->
             PayeeRow(
                 name = p.payee.name,
-                value = money(p.total),
+                value = money(p.total, show),
                 share = if (peak > 0) (p.total / peak).toFloat() else 0f,
                 sub = if (p.count > 1)
                     "${p.count} payments, last on ${fmtDay.format(Date(p.lastTs))}"
@@ -628,13 +634,14 @@ private fun SourcesCard(ins: InsightData) {
 @Composable
 private fun MonthsCard(ins: InsightData) {
     val m = moneyColors
+    val show = LocalAmountsVisible.current
     InsightCard("Month by month", "spending") {
         MonthBars(
             points = ins.months.map { it.label to it.spend },
             color = m.negative,
             track = MaterialTheme.colorScheme.surfaceContainerHigh,
             description = ins.months.joinToString(". ") {
-                "${it.label}, out ${money(it.spend)}, in ${money(it.income)}"
+                "${it.label}, out ${money(it.spend, show)}, in ${money(it.income, show)}"
             }
         )
     }
@@ -642,6 +649,7 @@ private fun MonthsCard(ins: InsightData) {
 
 @Composable
 private fun NewPayeesCard(ins: InsightData) {
+    val show = LocalAmountsVisible.current
     InsightCard("New this month", "${ins.newPayees.size}") {
         ins.newPayees.forEach { p ->
             Row(
@@ -656,7 +664,7 @@ private fun NewPayeesCard(ins: InsightData) {
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.width(8.dp))
-                Text(money(p.total), style = numberStyle)
+                Text(money(p.total, show), style = numberStyle)
             }
         }
         Spacer(Modifier.height(6.dp))

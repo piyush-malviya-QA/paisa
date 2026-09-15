@@ -76,7 +76,11 @@ private fun nextDue(s: Subscription): Long {
 
 @Composable
 private fun SubscriptionRow(s: Subscription, active: Boolean, onToggle: () -> Unit) {
-    val fade = if (active) 1f else 0.6f
+    // A turned-off row reads as secondary through colour role and the OFF badge, not by
+    // fading the text to 60% — that took the name and its detail line below 4.5:1.
+    val nameColor =
+        if (active) MaterialTheme.colorScheme.onSurface
+        else MaterialTheme.colorScheme.onSurfaceVariant
     Surface(
         Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
@@ -91,7 +95,7 @@ private fun SubscriptionRow(s: Subscription, active: Boolean, onToggle: () -> Un
                     Text(
                         s.payee,
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = fade),
+                        color = nameColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -116,13 +120,13 @@ private fun SubscriptionRow(s: Subscription, active: Boolean, onToggle: () -> Un
                                 fmtDay.format(Date(nextDue(s)))
                     else frequencyLabel(s.intervalMonths) + " · turned off",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = fade)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Spacer(Modifier.width(8.dp))
             Text(
                 money(s.amount), style = numberStyle,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = fade)
+                color = nameColor
             )
             Spacer(Modifier.width(10.dp))
             Switch(

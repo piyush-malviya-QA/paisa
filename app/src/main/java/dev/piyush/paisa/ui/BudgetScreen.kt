@@ -83,12 +83,29 @@ private fun BudgetEditor(current: Budget?, spent: Double, onSave: (Double) -> Un
         color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Column(Modifier.padding(16.dp)) {
-            val submit = { onSave(text.replace(",", "").toDoubleOrNull() ?: 0.0) }
+            // An unparseable amount used to fall through to 0.0, which silently turned the
+            // budget OFF and reported "Budget turned off." for what was really a typo.
+            // Blank still means off — that is the documented way to clear one — but junk
+            // is refused at the field instead.
+            val parsed = text.replace(",", "").trim().toDoubleOrNull()
+            val blank = text.isBlank()
+            val valid = blank || (parsed != null && parsed >= 0)
+            val submit = { if (valid) onSave(if (blank) 0.0 else parsed!!) else Unit }
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it },
                 label = { Text("Budget amount") },
                 prefix = { Text("₹") },
+                isError = !valid,
+                supportingText = {
+                    Text(
+                        when {
+                            !valid -> "Enter an amount, for example 20000."
+                            blank -> "Leave this empty to turn the budget off."
+                            else -> "Set it to 0, or clear it, to turn the budget off."
+                        }
+                    )
+                },
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Decimal,
                     imeAction = ImeAction.Done
@@ -98,7 +115,7 @@ private fun BudgetEditor(current: Budget?, spent: Double, onSave: (Double) -> Un
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(10.dp))
-            Button(onClick = submit) { Text("Save") }
+            Button(onClick = submit, enabled = valid) { Text("Save") }
 
             if (amountSet > 0) {
                 Spacer(Modifier.height(16.dp))

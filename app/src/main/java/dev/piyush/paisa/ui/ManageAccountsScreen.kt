@@ -6,7 +6,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.rememberScrollState
@@ -17,6 +18,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -276,8 +278,10 @@ private fun AccountEditor(
                 color = moneyColors.caution
             )
         } else {
+            val parentScroll = rememberLazyListState()
             LazyRow(
-                Modifier.selectableGroup().fadingEdges(end = true),
+                Modifier.fadingEdges(parentScroll, horizontal = true),
+                state = parentScroll,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(parents, key = { it.id }) { o ->
@@ -299,8 +303,20 @@ private fun AccountEditor(
     }
 
     Spacer(Modifier.height(6.dp))
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(d.hidden, { onChange(d.copy(hidden = it)) })
+    // The label is part of the control, not a Text sitting next to one: tapping the words
+    // ticks the box, and a screen reader reads it as a single checkbox with its name.
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .toggleable(
+                value = d.hidden,
+                role = Role.Checkbox,
+                onValueChange = { onChange(d.copy(hidden = it)) }
+            )
+            .heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Checkbox(d.hidden, onCheckedChange = null)
         Text("Hide this account. It is not mine.", style = MaterialTheme.typography.bodyMedium)
     }
 }
@@ -309,8 +325,10 @@ private fun AccountEditor(
 
 @Composable
 fun ShapePicker(selected: Shape, onPick: (Shape) -> Unit) {
+    val shapeScroll = rememberLazyListState()
     LazyRow(
-        Modifier.selectableGroup().fadingEdges(end = true),
+        Modifier.fadingEdges(shapeScroll, horizontal = true),
+        state = shapeScroll,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         items(Shape.entries.toList()) { s ->
@@ -355,19 +373,22 @@ fun AddAccountDialog(ui: UiState, onDismiss: () -> Unit, onAdd: AddArgs.() -> Un
         icon = { Icon(Icons.Default.AddCard, null) },
         title = { Text("Add an account or card") },
         text = {
+            val formScroll = rememberScrollState()
             Column(
                 Modifier
                     .heightIn(max = 380.dp)
-                    .verticalScroll(rememberScrollState())
-                    .fadingEdges(top = true, bottom = true)
+                    .verticalScroll(formScroll)
+                    .fadingEdges(formScroll)
             ) {
                 FieldLabel("What is this?")
                 ShapePicker(shape) { shape = it; if (it != Shape.DEBIT) parent = null }
                 Spacer(Modifier.height(14.dp))
 
                 FieldLabel("Bank")
+                val bankScroll = rememberLazyListState()
                 LazyRow(
-                    Modifier.selectableGroup().fadingEdges(end = true),
+                    Modifier.fadingEdges(bankScroll, horizontal = true),
+                    state = bankScroll,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(Parser.knownBanks) { b ->
@@ -402,8 +423,10 @@ fun AddAccountDialog(ui: UiState, onDismiss: () -> Unit, onAdd: AddArgs.() -> Un
                             color = moneyColors.caution
                         )
                     } else {
+                        val addParentScroll = rememberLazyListState()
                         LazyRow(
-                            Modifier.selectableGroup().fadingEdges(end = true),
+                            Modifier.fadingEdges(addParentScroll, horizontal = true),
+                            state = addParentScroll,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(parents, key = { it.id }) { o ->

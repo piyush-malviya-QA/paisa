@@ -1,6 +1,7 @@
 package dev.piyush.paisa.ui
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
@@ -10,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.piyush.paisa.security.AppLock
 import dev.piyush.paisa.widget.AccountsWidgetProvider
@@ -109,8 +111,15 @@ fun SecurityScreen(vm: Vm, ui: UiState) {
                 Row(
                     // The whole row toggles it, not just the 34x18dp switch thumb — this
                     // decides whether a stranger holding the phone can see real balances.
+                    // toggleable rather than clickable, so a screen reader still calls it a
+                    // switch and still says whether it is on.
                     Modifier
-                        .clickable { toggle(!showRealOnWidget) }
+                        .toggleable(
+                            value = showRealOnWidget,
+                            role = Role.Switch,
+                            onValueChange = toggle
+                        )
+                        .heightIn(min = 48.dp)
                         .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -149,7 +158,11 @@ private fun RelockGraceChooser() {
         color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Column(Modifier.padding(16.dp)) {
-            Text("Lock when I leave the app", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "Lock when I leave the app",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.heading()
+            )
             Spacer(Modifier.height(6.dp))
             Text(
                 "A delay means flipping to another app and straight back does not ask " +
@@ -159,7 +172,12 @@ private fun RelockGraceChooser() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // An eagerly composed Row, so selectableGroup() can actually count the chips
+            // and announce "2 of 3" — on a LazyRow it would only ever see what is composed.
+            Row(
+                Modifier.selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 AppLock.RELOCK_GRACE_CHOICES.forEach { ms ->
                     FilterChip(
                         selected = chosen == ms,

@@ -8,11 +8,12 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -30,6 +31,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -143,8 +145,14 @@ private fun TxnRow(
         .replaceFirstChar { it.uppercase() }
 
     Row(
+        // Long-press is a sighted shortcut; the overflow button at the end of the row is
+        // the real affordance. It used to be a combinedClickable with an empty onClick,
+        // which told a screen reader every row was activatable and then did nothing on
+        // activation — a raw long-press detector claims nothing it cannot honour.
         Modifier.fillMaxWidth()
-            .combinedClickable(onClick = {}, onLongClick = onLongPress)
+            .pointerInput(onLongPress) {
+                detectTapGestures(onLongPress = { onLongPress() })
+            }
             .padding(horizontal = gutter, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -191,7 +199,8 @@ private fun TxnRow(
         )
         // A visible equivalent to the long-press above — nothing else on this row hints
         // that holding it down does something.
-        IconButton(onClick = onLongPress, modifier = Modifier.size(32.dp)) {
+        // 48dp, the minimum touch target — it was forced down to 32dp.
+        IconButton(onClick = onLongPress, modifier = Modifier.size(48.dp)) {
             Icon(
                 Icons.Default.MoreVert, "More options",
                 Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -280,8 +289,10 @@ private fun MarkSubscriptionDialog(t: Txn, onDismiss: () -> Unit, onConfirm: (In
 @Composable
 fun AccountFilterRow(ui: UiState, sel: String?, onSel: (String?) -> Unit) {
     val visible = ui.allAccounts.filter { it.linkedTo == null && !it.hidden }
+    val rowScroll = rememberLazyListState()
     LazyRow(
-        Modifier.fillMaxWidth().selectableGroup().fadingEdges(end = true),
+        Modifier.fillMaxWidth().fadingEdges(rowScroll, horizontal = true),
+        state = rowScroll,
         contentPadding = PaddingValues(horizontal = gutter, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {

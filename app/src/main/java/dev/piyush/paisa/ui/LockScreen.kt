@@ -5,6 +5,8 @@ import android.content.ContextWrapper
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -434,21 +436,29 @@ private fun LockLayout(
     content: @Composable ColumnScope.() -> Unit
 ) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-        Box(Modifier.fillMaxSize().padding(28.dp), Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                icon()
-                Spacer(Modifier.height(24.dp))
-                Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.heading())
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    body,
-                    textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(24.dp))
-                content()
-            }
+        // Scrollable rather than a centred box: at a large font scale the PIN field and
+        // Unlock button used to fall off the bottom of the only screen that lets you in.
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .imePadding()
+                .padding(28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            icon()
+            Spacer(Modifier.height(24.dp))
+            Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.heading())
+            Spacer(Modifier.height(14.dp))
+            Text(
+                body,
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(24.dp))
+            content()
         }
     }
 }

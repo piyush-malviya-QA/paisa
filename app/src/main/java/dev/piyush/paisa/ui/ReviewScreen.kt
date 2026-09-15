@@ -10,9 +10,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
@@ -29,6 +30,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -93,10 +97,12 @@ fun ReviewCard(t: Txn, vm: Vm, ui: UiState) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(8.dp))
+            // The message body itself is not a control — one expander below owns the
+            // toggle, so a screen reader is offered it once rather than twice.
             Surface(
                 shape = MaterialTheme.shapes.small,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.fillMaxWidth().clickable { open = !open }
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
                     t.body,
@@ -106,10 +112,14 @@ fun ReviewCard(t: Txn, vm: Vm, ui: UiState) {
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            // A visible cue that the Surface above is tappable — it used to be discoverable
-            // only by accident.
+            // A visible cue that there is more message than this — it used to be
+            // discoverable only by accident.
             Row(
-                Modifier.clickable { open = !open }.padding(top = 6.dp),
+                Modifier
+                    .clickable { open = !open }
+                    .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }
+                    .heightIn(min = 48.dp)
+                    .padding(top = 6.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
@@ -127,8 +137,10 @@ fun ReviewCard(t: Txn, vm: Vm, ui: UiState) {
             Spacer(Modifier.height(14.dp))
 
             FieldLabel("Account")
+            val accScroll = rememberLazyListState()
             LazyRow(
-                Modifier.selectableGroup().fadingEdges(end = true),
+                Modifier.fadingEdges(accScroll, horizontal = true),
+                state = accScroll,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(ui.allAccounts.filter { it.linkedTo == null }, key = { it.id }) { a ->
@@ -137,8 +149,10 @@ fun ReviewCard(t: Txn, vm: Vm, ui: UiState) {
             }
             Spacer(Modifier.height(12.dp))
             FieldLabel("Type")
+            val kindScroll = rememberLazyListState()
             LazyRow(
-                Modifier.selectableGroup().fadingEdges(end = true),
+                Modifier.fadingEdges(kindScroll, horizontal = true),
+                state = kindScroll,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(kinds) { k ->
@@ -148,17 +162,28 @@ fun ReviewCard(t: Txn, vm: Vm, ui: UiState) {
                 }
             }
             Spacer(Modifier.height(12.dp))
+            val amountValid = amt.toDoubleOrNull() != null
             OutlinedTextField(
                 amt, { amt = it },
                 label = { Text("Amount") },
                 prefix = { Text("₹") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                isError = amt.isNotBlank() && !amountValid,
+                supportingText = if (amt.isNotBlank() && !amountValid) {
+                    { Text("Enter a number, for example 250.00") }
+                } else null,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(onDone = {
+                    if (acc != null && amountValid) vm.resolve(t, acc!!, kind, amt.toDouble())
+                }),
                 singleLine = true, modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
-                    enabled = acc != null && amt.toDoubleOrNull() != null,
+                    enabled = acc != null && amountValid,
                     onClick = { vm.resolve(t, acc!!, kind, amt.toDouble()) },
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)
                 ) { Text("Save") }

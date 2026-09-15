@@ -144,7 +144,6 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
         _scanning.value = true
         try {
             val r = repo.discoverAccounts()
-            repo.seedAllCommands()
             _snackbarEvent.value = SnackbarEvent(
                 "Read ${r.read} messages. Found ${r.accounts} new accounts. Tracking starts now."
             )
@@ -152,6 +151,21 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
             _snackbarEvent.value = SnackbarEvent("Could not read messages: ${e.message}", isError = true)
         }
         _scanning.value = false
+    }
+
+    /**
+     * Re-checks the inbox for anything a lost broadcast might have missed. Safe
+     * to call on every app open - ingest()'s smsKey dedup makes it a no-op for
+     * anything already recorded. Silent unless it finds something.
+     */
+    fun backfill() = viewModelScope.launch(Dispatchers.IO) {
+        try {
+            val r = repo.backfill()
+            if (r.stored > 0) _snackbarEvent.value =
+                SnackbarEvent("Found ${r.stored} transaction(s) the app missed earlier.")
+        } catch (e: Exception) {
+            android.util.Log.w("PaisaVm", "backfill failed", e)
+        }
     }
 
     fun clearMsg() { _snackbarEvent.value = null }
@@ -206,31 +220,10 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
     fun setBudget(period: String, amount: Double) = viewModelScope.launch(Dispatchers.IO) {
         try {
             dao.putBudget(Budget(period = period, amount = amount))
-            _scanMsg.value = if (amount > 0) "Budget saved." else "Budget turned off."
+            _snackbarEvent.value =
+                SnackbarEvent(if (amount > 0) "Budget saved." else "Budget turned off.")
         } catch (e: Exception) {
             _snackbarEvent.value = SnackbarEvent("Could not save the budget: ${e.message}", isError = true)
-        }
-    }
-
-    // ---------------------------------------------------------------- balance enquiry
-    /** Asks one bank for the balance of one account. Only ever from a user tap. */
-    fun askBalance(a: Account, byCall: Boolean) = viewModelScope.launch(Dispatchers.IO) {
-        repo.seedCommandsFor(a.bank)
-        val cmd = dao.bankCommand(a.bank)
-        if (cmd == null) {
-            _snackbarEvent.value =
-                SnackbarEvent("No balance command saved for ${a.bank}. Add one in Setup.", isError = true)
-            return@launch
-        }
-        repo.openBalanceRequest(a)
-        val r = if (byCall) BalanceAsk.missedCall(app, cmd)
-        else BalanceAsk.sendSms(app, cmd, a)
-        _snackbarEvent.value = when (r) {
-            is BalanceAsk.Result.Sent -> SnackbarEvent(
-                if (byCall) "Calling ${cmd.callNumber}. The bank will cut the call and text the balance."
-                else "Sent \"${BalanceAsk.buildBody(cmd, a)}\" to ${cmd.smsTo}. The reply becomes the balance."
-            )
-            is BalanceAsk.Result.Failed -> SnackbarEvent(r.why, isError = true)
         }
     }
 
