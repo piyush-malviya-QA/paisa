@@ -14,6 +14,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.piyush.paisa.data.*
 
@@ -66,9 +71,15 @@ fun SetupScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                         }
-                        Text(if (scanning) "Reading…" else "Find my accounts")
+                        Text(
+                            if (scanning) "Reading…" else "Find my accounts",
+                            // Announced as it changes, so a screen-reader user learns the
+                            // scan started and finished without having to swipe back onto
+                            // this button to notice its label changed.
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                        )
                     }
-                    OutlinedButton(onClick = { confirmClearTxns = true }, enabled = !scanning) {
+                    TextButton(onClick = { confirmClearTxns = true }, enabled = !scanning) {
                         Text("Clear activity")
                     }
                 }
@@ -136,9 +147,13 @@ fun ConfirmDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
+    // Cancel is the reversible choice, so keyboard/switch-access focus starts there rather
+    // than on the destructive action.
+    val cancelFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { cancelFocus.requestFocus() }
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Default.DeleteOutline, null) },
+        icon = { Icon(Icons.Default.DeleteOutline, null, tint = MaterialTheme.colorScheme.error) },
         title = { Text(title) },
         text = { Text(body, style = MaterialTheme.typography.bodyMedium) },
         confirmButton = {
@@ -150,7 +165,12 @@ fun ConfirmDialog(
                 )
             ) { Text(confirmText) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.focusRequester(cancelFocus)
+            ) { Text("Cancel") }
+        }
     )
 }
 
@@ -180,7 +200,7 @@ fun ActionCard(
                     )
                 }
                 Spacer(Modifier.width(10.dp))
-                Text(title, style = MaterialTheme.typography.titleSmall)
+                Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.heading())
             }
             Spacer(Modifier.height(10.dp))
             Text(
@@ -257,7 +277,7 @@ fun ExpanderHeader(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.heading())
             Spacer(Modifier.height(2.dp))
             Text(
                 subtitle,

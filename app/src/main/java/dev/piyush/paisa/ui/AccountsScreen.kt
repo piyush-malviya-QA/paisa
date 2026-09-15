@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
@@ -27,7 +28,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -92,7 +96,10 @@ fun AccountCard(row: AccountRow, vm: Vm, balancePerms: BalancePermRequest) {
     ) {
         Column {
             Row(
-                Modifier.clickable { expanded = !expanded }.padding(16.dp),
+                Modifier
+                    .clickable { expanded = !expanded }
+                    .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+                    .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Monogram(a.bank, tint, container)
@@ -138,12 +145,22 @@ fun AccountCard(row: AccountRow, vm: Vm, balancePerms: BalancePermRequest) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = {
-                            balancePerms(true) { vm.askBalance(a, byCall = true) }
-                        }) { Text("Ask bank") }
-                        OutlinedButton(onClick = { askBalance = true }) { Text("Type it") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = { balancePerms(true) { vm.askBalance(a, byCall = true) } },
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)
+                        ) { Text("Ask bank") }
+                        OutlinedButton(
+                            onClick = { askBalance = true },
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)
+                        ) { Text("Type it") }
                     }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Ask bank is free and needs no typing — recommended.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 
@@ -202,18 +219,23 @@ fun AccountCard(row: AccountRow, vm: Vm, balancePerms: BalancePermRequest) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = {
-                            balancePerms(true) { vm.askBalance(a, byCall = true) }
-                        }) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = { balancePerms(true) { vm.askBalance(a, byCall = true) } },
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                        ) {
                             Icon(Icons.Default.Call, null, Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Missed call")
                         }
-                        OutlinedButton(onClick = {
-                            balancePerms(false) { vm.askBalance(a, byCall = false) }
-                        }) { Text("SMS") }
-                        OutlinedButton(onClick = { askBalance = true }) { Text("Type it") }
+                        OutlinedButton(
+                            onClick = { balancePerms(false) { vm.askBalance(a, byCall = false) } },
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                        ) { Text("SMS") }
+                        OutlinedButton(
+                            onClick = { askBalance = true },
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                        ) { Text("Type it") }
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
@@ -228,6 +250,10 @@ fun AccountCard(row: AccountRow, vm: Vm, balancePerms: BalancePermRequest) {
 
     if (askBalance) {
         var v by remember { mutableStateOf("") }
+        val submit = {
+            v.replace(",", "").trim().toDoubleOrNull()?.let { vm.setBalance(a, it) }
+            askBalance = false
+        }
         AlertDialog(
             onDismissRequest = { askBalance = false },
             icon = { Icon(Icons.Default.EditNote, null) },
@@ -243,17 +269,16 @@ fun AccountCard(row: AccountRow, vm: Vm, balancePerms: BalancePermRequest) {
                         v, { v = it },
                         label = { Text("Amount in rupees") },
                         prefix = { Text("₹") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Decimal,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { submit() }),
                         singleLine = true
                     )
                 }
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    v.replace(",", "").trim().toDoubleOrNull()?.let { vm.setBalance(a, it) }
-                    askBalance = false
-                }) { Text("Save") }
-            },
+            confirmButton = { TextButton(onClick = submit) { Text("Save") } },
             dismissButton = { TextButton(onClick = { askBalance = false }) { Text("Cancel") } }
         )
     }

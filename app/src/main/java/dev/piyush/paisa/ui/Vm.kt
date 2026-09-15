@@ -41,8 +41,11 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
     // once and kept, rather than on every database change.
     private val payeeCache = PayeeCache()
 
-    private val _scanMsg = MutableStateFlow<String?>(null)
-    val scanMsg: StateFlow<String?> = _scanMsg
+    /** A message for the snackbar, tagged so the host can style success apart from failure. */
+    data class SnackbarEvent(val message: String, val isError: Boolean = false)
+
+    private val _snackbarEvent = MutableStateFlow<SnackbarEvent?>(null)
+    val snackbarEvent: StateFlow<SnackbarEvent?> = _snackbarEvent
     private val _scanning = MutableStateFlow(false)
     val scanning: StateFlow<Boolean> = _scanning
 
@@ -84,10 +87,12 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
         // transactions come back on the rescan; typed balances and review
         // corrections do not.
         if (PaisaDb.consumeRecoveryNotice(app)) {
-            _scanMsg.value = "This phone's secure storage was reset, so Paisa had to " +
-                    "rebuild its database. Your accounts and recent transactions will " +
-                    "come back from your SMS inbox, but balances you typed and review " +
-                    "fixes you made were lost."
+            _snackbarEvent.value = SnackbarEvent(
+                "This phone's secure storage was reset, so Paisa had to " +
+                        "rebuild its database. Your accounts and recent transactions will " +
+                        "come back from your SMS inbox, but balances you typed and review " +
+                        "fixes you made were lost."
+            )
         }
     }
 
@@ -140,15 +145,16 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
         try {
             val r = repo.discoverAccounts()
             repo.seedAllCommands()
-            _scanMsg.value = "Read ${r.read} messages. Found ${r.accounts} new accounts. " +
-                    "Tracking starts now."
+            _snackbarEvent.value = SnackbarEvent(
+                "Read ${r.read} messages. Found ${r.accounts} new accounts. Tracking starts now."
+            )
         } catch (e: Exception) {
-            _scanMsg.value = "Could not read messages: ${e.message}"
+            _snackbarEvent.value = SnackbarEvent("Could not read messages: ${e.message}", isError = true)
         }
         _scanning.value = false
     }
 
-    fun clearMsg() { _scanMsg.value = null }
+    fun clearMsg() { _snackbarEvent.value = null }
 
     /**
      * Parses and stores one message typed or pasted in by hand, exactly like a
@@ -157,18 +163,18 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
      */
     fun ingestManual(sender: String, body: String) = viewModelScope.launch(Dispatchers.IO) {
         val result = repo.ingest(sender, System.currentTimeMillis(), body)
-        _scanMsg.value = when (result) {
-            1 -> "Saved as a transaction."
-            2 -> "Saved, but needs review."
-            3 -> "Saved as a balance update."
-            else -> "Could not parse this message. See the log below for why."
+        _snackbarEvent.value = when (result) {
+            1 -> SnackbarEvent("Saved as a transaction.")
+            2 -> SnackbarEvent("Saved, but needs review.")
+            3 -> SnackbarEvent("Saved as a balance update.")
+            else -> SnackbarEvent("Could not parse this message. See the log below for why.", isError = true)
         }
     }
 
     /** Clears every transaction recorded so far. Accounts, names and limits stay. */
     fun clearTransactions() = viewModelScope.launch(Dispatchers.IO) {
         dao.wipeTxns()
-        _scanMsg.value = "All recorded transactions cleared."
+        _snackbarEvent.value = SnackbarEvent("All recorded transactions cleared.")
     }
 
     // ---------------------------------------------------------------- subscriptions
@@ -184,7 +190,7 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
                 createdTs = System.currentTimeMillis()
             )
         )
-        _scanMsg.value = "Marked as a subscription."
+        _snackbarEvent.value = SnackbarEvent("Marked as a subscription.")
     }
 
     fun cancelSubscription(id: Long) = viewModelScope.launch(Dispatchers.IO) {
@@ -201,7 +207,7 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
         try {
             dao.putBudget(Budget(period = period, amount = amount))
         } catch (e: Exception) {
-            _scanMsg.value = "Could not save the budget: ${e.message}"
+            _snackbarEvent.value = SnackbarEvent("Could not save the budget: ${e.message}", isError = true)
         }
     }
 
@@ -211,23 +217,25 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
         repo.seedCommandsFor(a.bank)
         val cmd = dao.bankCommand(a.bank)
         if (cmd == null) {
-            _scanMsg.value = "No balance command saved for ${a.bank}. Add one in Setup."
+            _snackbarEvent.value =
+                SnackbarEvent("No balance command saved for ${a.bank}. Add one in Setup.", isError = true)
             return@launch
         }
         repo.openBalanceRequest(a)
         val r = if (byCall) BalanceAsk.missedCall(app, cmd)
         else BalanceAsk.sendSms(app, cmd, a)
-        _scanMsg.value = when (r) {
-            is BalanceAsk.Result.Sent ->
+        _snackbarEvent.value = when (r) {
+            is BalanceAsk.Result.Sent -> SnackbarEvent(
                 if (byCall) "Calling ${cmd.callNumber}. The bank will cut the call and text the balance."
                 else "Sent \"${BalanceAsk.buildBody(cmd, a)}\" to ${cmd.smsTo}. The reply becomes the balance."
-            is BalanceAsk.Result.Failed -> r.why
+            )
+            is BalanceAsk.Result.Failed -> SnackbarEvent(r.why, isError = true)
         }
     }
 
     fun clearLog() = viewModelScope.launch(Dispatchers.IO) {
         dao.wipeLog()
-        _scanMsg.value = "Message log cleared."
+        _snackbarEvent.value = SnackbarEvent("Message log cleared.")
     }
 
     /** The one folder the FileProvider is allowed to hand out. */
@@ -288,7 +296,7 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
             app.startActivity(android.content.Intent.createChooser(i, "Share diagnostics")
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: Exception) {
-            _scanMsg.value = "Could not share: ${e.message}"
+            _snackbarEvent.value = SnackbarEvent("Could not share: ${e.message}", isError = true)
         }
     }
 
@@ -335,7 +343,7 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
             hidden = hidden
         )
         dao.updateAccount(saved)
-        _scanMsg.value = "Saved ${saved.name}."
+        _snackbarEvent.value = SnackbarEvent("Saved ${saved.name}.")
     }
 
     /** Adds an account the user typed in rather than one found in a message. */
@@ -344,7 +352,7 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
         name: String, creditLimit: Double?, linkedTo: String?
     ) = viewModelScope.launch(Dispatchers.IO) {
         val a = repo.addAccountManually(bank, last4, type, name, creditLimit, linkedTo)
-        _scanMsg.value = "Added ${a.name}."
+        _snackbarEvent.value = SnackbarEvent("Added ${a.name}.")
     }
 
     /**
@@ -353,7 +361,7 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
      */
     fun deleteAccount(a: Account) = viewModelScope.launch(Dispatchers.IO) {
         repo.deleteAccount(a)
-        _scanMsg.value = "Deleted ${a.name} and its recorded activity."
+        _snackbarEvent.value = SnackbarEvent("Deleted ${a.name} and its recorded activity.")
     }
     fun setBalance(a: Account, value: Double) = viewModelScope.launch(Dispatchers.IO) {
         dao.addAnchor(ManualAnchor(accountId = a.id, ts = System.currentTimeMillis(), balance = value))

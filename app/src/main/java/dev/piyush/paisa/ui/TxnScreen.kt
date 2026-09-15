@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
@@ -30,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -187,6 +190,14 @@ private fun TxnRow(
             style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
             color = tint
         )
+        // A visible equivalent to the long-press above — nothing else on this row hints
+        // that holding it down does something.
+        IconButton(onClick = onLongPress, modifier = Modifier.size(32.dp)) {
+            Icon(
+                Icons.Default.MoreVert, "More options",
+                Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 
@@ -211,7 +222,10 @@ private fun MarkSubscriptionDialog(t: Txn, onDismiss: () -> Unit, onConfirm: (In
                 Spacer(Modifier.height(14.dp))
                 Text("How often does it repeat?", style = MaterialTheme.typography.labelLarge)
                 Spacer(Modifier.height(8.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.selectableGroup()
+                ) {
                     presets.forEach { (n, label) ->
                         FilterChip(
                             selected = !customOpen && months == n,
@@ -239,7 +253,13 @@ private fun MarkSubscriptionDialog(t: Txn, onDismiss: () -> Unit, onConfirm: (In
                                 digits.toIntOrNull()?.let { n -> if (n > 0) months = n }
                             },
                             label = { Text("Every how many months") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(onDone = {
+                                if (customText.toIntOrNull()?.let { it > 0 } == true) onConfirm(months)
+                            }),
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -262,7 +282,7 @@ private fun MarkSubscriptionDialog(t: Txn, onDismiss: () -> Unit, onConfirm: (In
 fun AccountFilterRow(ui: UiState, sel: String?, onSel: (String?) -> Unit) {
     val visible = ui.allAccounts.filter { it.linkedTo == null && !it.hidden }
     LazyRow(
-        Modifier.fillMaxWidth(),
+        Modifier.fillMaxWidth().selectableGroup().fadingEdges(end = true),
         contentPadding = PaddingValues(horizontal = gutter, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
