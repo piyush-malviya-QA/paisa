@@ -3,6 +3,7 @@
 package dev.piyush.paisa.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -14,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -32,7 +34,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -209,81 +215,123 @@ private fun TxnRow(
     }
 }
 
-/** The custom picker's range: every 2 to 36 months, the presets already cover 1, 3 and 12. */
+/** The widest interval worth offering: ten years. Past that it is a typo, not a subscription. */
+private const val MAX_INTERVAL_MONTHS = 120
+
 /** Payee/amount snapshot plus a frequency pick — a preset, or every N months typed in directly. */
 @Composable
 private fun MarkSubscriptionDialog(t: Txn, onDismiss: () -> Unit, onConfirm: (Int) -> Unit) {
-    var months by remember { mutableStateOf(1) }
-    var customOpen by remember { mutableStateOf(false) }
-    var customText by remember { mutableStateOf("") }
     val presets = listOf(1 to "Monthly", 3 to "Quarterly", 12 to "Yearly")
+    var customOpen by remember { mutableStateOf(false) }
+    var preset by remember { mutableIntStateOf(1) }
+    var customText by remember { mutableStateOf("") }
+
+    // The interval is derived from what is on screen, never stored alongside it. It used to
+    // be a separate `months` that only moved in the field's onValueChange, so picking a
+    // preset and then reopening the custom field left the two disagreeing — the field read
+    // 7 while a confirm still sent 1.
+    val typed = customText.toIntOrNull()
+    val customMonths = typed?.takeIf { it in 1..MAX_INTERVAL_MONTHS }
+    val months = if (customOpen) customMonths else preset
+    val customError = customOpen && customText.isNotBlank() && customMonths == null
+
+    val keyboard = LocalSoftwareKeyboardController.current
+    val customFocus = remember { FocusRequester() }
+    val confirm = { months?.let(onConfirm) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Mark as a subscription?") },
         text = {
-            Column {
+            Column(
+                // One animation for the whole panel, so opening the custom field grows the
+                // dialog smoothly. An AnimatedVisibility around the field animated the child
+                // while the dialog window resized in one step underneath it, which is what
+                // made this jump.
+                Modifier
+                    .verticalScroll(rememberScrollState())
+                    .animateContentSize()
+            ) {
                 Text(
                     "${t.party ?: "This payment"} · ${money(t.amount)}",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Spacer(Modifier.height(14.dp))
                 Text("How often does it repeat?", style = MaterialTheme.typography.labelLarge)
-                Spacer(Modifier.height(8.dp))
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.selectableGroup()
-                ) {
+                Spacer(Modifier.height(4.dp))
+                Column(Modifier.selectableGroup()) {
                     presets.forEach { (n, label) ->
-                        FilterChip(
-                            selected = !customOpen && months == n,
-                            onClick = { months = n; customOpen = false },
-                            label = { Text(label) },
-                            modifier = Modifier.fillMaxWidth()
+                        FrequencyChoice(
+                            selected = !customOpen && preset == n,
+                            label = label,
+                            onSelect = { preset = n; customOpen = false; keyboard?.hide() }
                         )
                     }
-                    FilterChip(
+                    FrequencyChoice(
                         selected = customOpen,
-                        onClick = { customOpen = true },
-                        label = { Text("Every _ months") },
-                        modifier = Modifier.fillMaxWidth()
+                        // Says what it is actually set to rather than a blank "Every _ months".
+                        label = customMonths?.let { "Every $it months" } ?: "Every few months",
+                        onSelect = { customOpen = true }
                     )
                 }
-                AnimatedVisibility(customOpen) {
-                    Column {
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedTextField(
-                            value = customText,
-                            onValueChange = { v ->
-                                // Whole positive numbers only: strip anything else as it's typed.
-                                val digits = v.filter { it.isDigit() }
-                                customText = digits
-                                digits.toIntOrNull()?.let { n -> if (n > 0) months = n }
-                            },
-                            label = { Text("Every how many months") },
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Number,
-                                imeAction = ImeAction.Done
-                            ),
-                            keyboardActions = KeyboardActions(onDone = {
-                                if (customText.toIntOrNull()?.let { it > 0 } == true) onConfirm(months)
-                            }),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                if (customOpen) {
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = customText,
+                        onValueChange = { v ->
+                            // Whole numbers only: strip anything else as it is typed, and
+                            // cap the length so the field cannot hold a nonsense interval.
+                            customText = v.filter { it.isDigit() }.take(3)
+                        },
+                        label = { Text("Every how many months") },
+                        isError = customError,
+                        supportingText = {
+                            Text(
+                                if (customError) "Between 1 and $MAX_INTERVAL_MONTHS months."
+                                else "For an interval the three choices above do not cover."
+                            )
+                        },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { confirm() }),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().focusRequester(customFocus)
+                    )
+                    // Picking the custom option puts the cursor in the field it just
+                    // revealed, instead of making the user tap a second time. The frame
+                    // wait lets the field attach first; requesting focus before that throws.
+                    LaunchedEffect(Unit) {
+                        withFrameNanos { }
+                        runCatching { customFocus.requestFocus() }
                     }
                 }
             }
         },
         confirmButton = {
-            val customValid = customText.toIntOrNull()?.let { it > 0 } ?: false
-            Button(
-                onClick = { onConfirm(months) },
-                enabled = !customOpen || customValid
-            ) { Text("Mark as subscription") }
+            Button(onClick = { confirm() }, enabled = months != null) {
+                Text("Mark as subscription")
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
+}
+
+/** One row of the frequency picker: a single choice, so a radio button and not a chip. */
+@Composable
+private fun FrequencyChoice(selected: Boolean, label: String, onSelect: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
+            .heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Spacer(Modifier.width(4.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge)
+    }
 }
 
 @Composable
