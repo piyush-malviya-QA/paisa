@@ -206,6 +206,7 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
     fun setBudget(period: String, amount: Double) = viewModelScope.launch(Dispatchers.IO) {
         try {
             dao.putBudget(Budget(period = period, amount = amount))
+            _scanMsg.value = if (amount > 0) "Budget saved." else "Budget turned off."
         } catch (e: Exception) {
             _snackbarEvent.value = SnackbarEvent("Could not save the budget: ${e.message}", isError = true)
         }
@@ -254,7 +255,6 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
         try {
             val rows = dao.logsNow()
             val accs = dao.accountsNow()
-            val cmds = dao.bankCommands().first()
             val redact = Redact(accs.map { it.id })
             val sb = StringBuilder()
             sb.appendLine("Paisa diagnostics")
@@ -267,10 +267,6 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
                             "linked=$linked hidden=${it.hidden}"
                 )
             }
-            // Bank shortcodes and missed call numbers are published by the banks
-            // themselves and ship with the app, so they say nothing about the user.
-            sb.appendLine("codes:")
-            cmds.forEach { sb.appendLine("  ${it.bank} sms='${it.smsBody}' to=${it.smsTo} call=${it.callNumber}") }
             sb.appendLine("messages (newest first):")
             val f = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ENGLISH)
             rows.forEach {

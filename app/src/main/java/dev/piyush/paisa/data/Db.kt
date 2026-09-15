@@ -31,7 +31,7 @@ data class Account(
 )
 data class Txn(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val smsKey: String,                  // sender|ts|hash(body) -> makes re-scan idempotent
+    val smsKey: String,                  // sender|hash(body) -> makes re-scan idempotent
     val accountId: String?,
     val ts: Long,
     val kind: String,
@@ -60,29 +60,6 @@ data class ManualAnchor(
 /** Simple key/value store. Holds the cutoff timestamp for "new messages only". */
 @Entity(tableName = "settings")
 data class Setting(@PrimaryKey val key: String, val value: String)
-
-/**
- * How to ask one bank for a balance. Shipped with best known defaults, but every
- * field is editable in Setup, because banks change these codes without notice.
- */
-@Entity(tableName = "bank_commands")
-data class BankCommand(
-    @PrimaryKey val bank: String,
-    val smsTo: String,            // shortcode to text
-    val smsBody: String,          // {last4} is replaced with the account digits
-    val callNumber: String,       // missed call number, usually free
-    val enabled: Boolean = true
-)
-
-/** Records that we asked a bank for a balance, so the reply can be matched to it. */
-@Entity(tableName = "balance_requests")
-data class BalanceRequest(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val bank: String,
-    val accountId: String,
-    val ts: Long,
-    val answered: Boolean = false
-)
 
 /**
  * Every message the app received from a bank, with what it decided to do.
@@ -162,6 +139,14 @@ interface PaisaDao {
     // transactions
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun addTxn(t: Txn): Long
+    /**
+     * Catches a duplicate across smsKey formats old code used before this one -
+     * every format ends in the same hash of the body, so a LIKE match on that
+     * suffix is format-proof in a way an exact-string unique index on smsKey
+     * alone is not.
+     */
+    @Query("SELECT EXISTS(SELECT 1 FROM txns WHERE smsKey LIKE :pattern)")
+    suspend fun smsKeyPatternExists(pattern: String): Boolean
     @Update suspend fun updateTxn(t: Txn)
     @Query("SELECT * FROM txns WHERE excluded = 0 AND needsReview = 0 ORDER BY ts DESC LIMIT :limit")
     fun recent(limit: Int): Flow<List<Txn>>
@@ -205,21 +190,6 @@ interface PaisaDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putSetting(s: Setting)
 
-    // bank commands
-    @Query("SELECT * FROM bank_commands ORDER BY bank")
-    fun bankCommands(): Flow<List<BankCommand>>
-    @Query("SELECT * FROM bank_commands WHERE bank = :b")
-    suspend fun bankCommand(b: String): BankCommand?
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun seedCommand(c: BankCommand)
-
-    // balance requests
-    @Insert suspend fun addRequest(r: BalanceRequest): Long
-    @Query("SELECT * FROM balance_requests WHERE bank = :bank AND answered = 0 AND ts >= :after ORDER BY ts DESC LIMIT 1")
-    suspend fun openRequest(bank: String, after: Long): BalanceRequest?
-    @Query("UPDATE balance_requests SET answered = 1 WHERE id = :id")
-    suspend fun markAnswered(id: Long)
-
     // learned rules
     @Insert suspend fun addLearned(l: Learned)
 
@@ -251,9 +221,8 @@ data class AccountCount(val id: String, val n: Int)
 
 @Database(
     entities = [Account::class, Txn::class, ManualAnchor::class, Learned::class,
-        Setting::class, BankCommand::class, BalanceRequest::class, RawLog::class,
-        Subscription::class, Budget::class],
-    version = 6, exportSchema = true
+        Setting::class, RawLog::class, Subscription::class, Budget::class],
+    version = 8, exportSchema = true
 )
 abstract class PaisaDb : RoomDatabase() {
     abstract fun dao(): PaisaDao
@@ -329,7 +298,44 @@ abstract class PaisaDb : RoomDatabase() {
             }
         }
 
-        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_4_5, MIGRATION_5_6)
+        /**
+         * The "ask bank for balance" feature (missed call / SMS enquiry) is gone —
+         * every balance the inbox never states is typed in by hand instead. These
+         * two tables existed only to support it, so they are dropped rather than
+         * left behind as dead weight in every existing install.
+         */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS bank_commands")
+                db.execSQL("DROP TABLE IF EXISTS balance_requests")
+            }
+        }
+
+        /**
+         * A version of the app briefly computed smsKey without the sender's
+         * original timestamp. On update, that meant every still-in-the-inbox
+         * historical message no longer matched its own already-recorded row
+         * and got inserted a second time. Since every smsKey - old format or
+         * new - ends in the same hash of the message body, keeping only the
+         * earliest row per (accountId, hash) undoes exactly that duplication
+         * and nothing else. A fresh install has one row per group already, so
+         * this is a no-op for anyone who never hit the bug.
+         */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    DELETE FROM txns
+                    WHERE id NOT IN (
+                        SELECT MIN(id) FROM txns GROUP BY accountId, substr(smsKey, -64)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATIONS: Array<Migration> =
+            arrayOf(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
 
         @Volatile private var instance: PaisaDb? = null
 

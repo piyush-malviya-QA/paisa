@@ -123,6 +123,26 @@ class ParserTest {
     }
 
     @Test
+    fun verificationCodeIsNotReadAsATransaction() {
+        // Not every bank/gateway says "OTP" - some call it a verification code.
+        // The noise filter needs to catch that shape too, or the amount it
+        // quotes for the pending transaction gets read as a completed one.
+        val p = Parser.parse("JD-ICICIB-S",
+            "445566 is your verification code for INR 4094.00 spent on ICICI Bank Card XX7008 at AMAZON. Valid for 10 minutes.")
+        assertNull(p)
+    }
+
+    @Test
+    fun pluralOtpsIsStillNoise() {
+        // \bOTP\b alone doesn't match "OTPs" - there's no word boundary between
+        // "P" and "s", so a real message like this slipped past it before.
+        val p = Parser.parse("AD-ICICIT-S",
+            "761375 is One-Time Password for INR 4094.00 transaction towards AMAZON using " +
+                    "ICICI Bank Credit Card XX7008. OTPs are SECRET. DO NOT disclose")
+        assertNull(p)
+    }
+
+    @Test
     fun hdfcCreditCardSpendIsRead() {
         val p = Parser.parse("JD-HDFCBK-S",
             "Spent Rs.513.98 On HDFC Bank Card 9166 At WWWBIGBASKETCOM On 2026-09-11:09:11:11.Not You? To Block+Reissue Call 18002586161/SMS BLOCK CC 9166 to 7308080808")!!

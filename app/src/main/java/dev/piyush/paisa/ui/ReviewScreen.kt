@@ -36,7 +36,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import dev.piyush.paisa.BalancePermRequest
 import dev.piyush.paisa.data.*
 import dev.piyush.paisa.parse.Parser
 import dev.piyush.paisa.security.AppLock

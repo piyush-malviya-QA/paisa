@@ -39,7 +39,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import dev.piyush.paisa.BalancePermRequest
 import dev.piyush.paisa.data.*
 import dev.piyush.paisa.parse.Parser
 import dev.piyush.paisa.security.AppLock
@@ -47,7 +46,7 @@ import java.text.SimpleDateFormat
 import java.util.*
 
 @Composable
-fun AccountsScreen(vm: Vm, ui: UiState, balancePerms: BalancePermRequest) {
+fun AccountsScreen(vm: Vm, ui: UiState) {
     if (ui.allAccounts.isEmpty()) {
         EmptyState(
             Icons.Default.AccountBalance,
@@ -63,22 +62,22 @@ fun AccountsScreen(vm: Vm, ui: UiState, balancePerms: BalancePermRequest) {
     ) {
         if (ui.banks.isNotEmpty()) {
             item { SectionTitle("Bank accounts", maskedMoney(ui.totalInBanks)) }
-            items(ui.banks, key = { it.account.id }) { AccountCard(it, vm, balancePerms) }
+            items(ui.banks, key = { it.account.id }) { AccountCard(it, vm) }
         }
         if (ui.cards.isNotEmpty()) {
             item { SectionTitle("Credit cards", maskedMoney(ui.totalCardOutstanding)) }
-            items(ui.cards, key = { it.account.id }) { AccountCard(it, vm, balancePerms) }
+            items(ui.cards, key = { it.account.id }) { AccountCard(it, vm) }
         }
         if (ui.wallets.isNotEmpty()) {
             item { SectionTitle("Wallets") }
-            items(ui.wallets, key = { it.account.id }) { AccountCard(it, vm, balancePerms) }
+            items(ui.wallets, key = { it.account.id }) { AccountCard(it, vm) }
         }
         item { Spacer(Modifier.height(72.dp)) }
     }
 }
 
 @Composable
-fun AccountCard(row: AccountRow, vm: Vm, balancePerms: BalancePermRequest) {
+fun AccountCard(row: AccountRow, vm: Vm) {
     val a = row.account
     val s = row.snap
     val m = moneyColors
@@ -214,7 +213,7 @@ fun AccountCard(row: AccountRow, vm: Vm, balancePerms: BalancePermRequest) {
 
                     Spacer(Modifier.height(14.dp))
                     Text(
-                        "Get the balance from the bank",
+                        "Balance",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

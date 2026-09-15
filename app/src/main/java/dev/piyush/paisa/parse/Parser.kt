@@ -70,9 +70,11 @@ object Parser {
     }
 
     private val noise = listOf(
-        """\bOTP\b""",
+        """\bOTPs?\b""",
         """one[- ]time password""",
         """do not share""",
+        """verification\s*code|security\s*code|authentication\s*code""",
+        """valid\s+(for|till|until)\b|\bexpires?\s+(in|at|on)\b|will\s+expire""",
         """pre-?approved""",
         """\boffer\b""",
         """\beligible\b""",
@@ -259,36 +261,5 @@ object Parser {
 
         return Parsed(null, bank, Kind.UNKNOWN, AcctType.NONE, null, null, "INR",
             null, null, null, false, 0.0, false)
-    }
-
-    private val otpGuard = rx("""\bOTP\b|do not share""")
-    private val strongKeys = rx("""(avl\.?\s*bal|available\s*bal|closing\s*bal|current\s*bal|clear\s*bal|total\s*bal|a/?c\s*bal)""")
-    private val anyKey = rx("""\bbal(?:ance)?\b""")
-    private val curNum = rx("""(?:INR|Rs)\.?\s*(?<bal>-?\d[\d,]*(?:\.\d{1,2})?)""")
-    private val bareNum = rx("""(?<![xX*\d])(?<bal>-?\d[\d,]*\.\d{1,2})""")
-
-    /**
-     * Pulls a balance out of a bank's reply to a balance enquiry.
-     *
-     * It finds the balance word first, then looks forward for the number. An earlier
-     * version used one regex with a short gap, so a real Kotak reply like
-     * "Available Balance in your Kotak Bank Account XXXXXX2222 is Rs.4,120.50"
-     * fell outside the gap and returned nothing.
-     */
-    fun balanceFromReply(body: String?): Double? {
-        if (body.isNullOrBlank()) return null
-        val text = body.replace(Regex("""\s+"""), " ").trim()
-        if (otpGuard.containsMatchIn(text)) return null
-
-        val starts = ArrayList<Int>()
-        strongKeys.findAll(text).forEach { starts.add(it.range.first) }
-        if (starts.isEmpty()) anyKey.findAll(text).forEach { starts.add(it.range.first) }
-
-        for (p in starts) {
-            val window = text.substring(p, minOf(text.length, p + 140))
-            curNum.find(window)?.let { return num(g(it, "bal")) }
-            bareNum.find(window)?.let { return num(g(it, "bal")) }
-        }
-        return null
     }
 }

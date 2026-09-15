@@ -35,17 +35,6 @@ object DeletedAccounts {
     fun encode(ids: Set<String>): String = ids.sorted().joinToString("\n")
 }
 
-/**
- * How long after asking a bank we still treat an incoming SMS as the answer.
- *
- * Ten minutes, not thirty: a bank replies to a balance enquiry within seconds,
- * and a wide window is time in which an unrelated message from anything whose
- * sender string carries the bank's tag could be mistaken for the reply and
- * written in as a balance.
- */
-const val REPLY_WINDOW_MS = 10 * 60 * 1000L
-private val LAST4 = Regex("""[*xX#]{2,}\s*(\d{4,})""")
-
 /** The raw message log keeps this many rows; it is trimmed once it runs this far past. */
 private const val LOG_KEEP = 200
 private const val LOG_SLACK = 50
@@ -72,17 +61,16 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
     }
 
     /**
-     * The identity of one received message, used to make a re-scan idempotent.
-     *
-     * The body is hashed with SHA-256 rather than [String.hashCode], whose 32
-     * bits collide often enough that two genuinely different messages from the
-     * same sender in the same second could land on one key. The unique index on
-     * this column drops the second one on conflict, so a collision there is a
-     * transaction silently lost from the ledger.
+     * Hashed with SHA-256 rather than [String.hashCode], whose 32 bits collide
+     * often enough that two genuinely different messages from the same sender
+     * could land on one key. Forms the tail of a Txn's smsKey - "sender|hash" -
+     * the identity used to make a re-scan idempotent. Deliberately excludes any
+     * timestamp: the live receiver reads one from the SMS PDU while a backfill
+     * re-scan reads a different one from content://sms/inbox's own "date"
+     * column, and those two can differ by a second or more for the exact same
+     * message, so a key built from either one dedupes a message against itself
+     * inconsistently depending on how it was received.
      */
-    fun smsKey(sender: String, ts: Long, body: String): String =
-        "$sender|$ts|${sha256(body)}"
-
     private fun sha256(text: String): String {
         val bytes = java.security.MessageDigest.getInstance("SHA-256")
             .digest(text.toByteArray(Charsets.UTF_8))
@@ -120,7 +108,6 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
         dao.addAccount(acc)
         // Adding it back is how a delete is undone.
         setDeletedIds(deletedIds() - acc.id)
-        seedCommandsFor(b)
         return acc
     }
 
@@ -175,7 +162,6 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
                     )
                 )
                 known.add(accId); added.add(accId)
-                seedCommandsFor(p.bank)
             }
         }
         autoLinkCards()
@@ -200,10 +186,43 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
         }
     }
 
+    data class Backfill(val read: Int, val stored: Int)
+
+    /**
+     * Re-reads every inbox message newer than the cutoff and runs each one through
+     * [ingest], exactly as if it had just arrived live. A broadcast can be lost
+     * silently - an OEM that freezes the app in the background never delivers
+     * SMS_RECEIVED at all, and there is no way to detect that from inside the app.
+     * ingest()'s smsKey dedup makes re-running this safe and cheap on every open.
+     */
+    suspend fun backfill(): Backfill {
+        val since = cutoff()
+        var read = 0
+        var stored = 0
+        val cursor = ctx.contentResolver.query(
+            Uri.parse("content://sms/inbox"),
+            arrayOf("address", "date", "body"), "date > ?", arrayOf(since.toString()), "date ASC"
+        ) ?: return Backfill(0, 0)
+
+        cursor.use { c ->
+            val iAddr = c.getColumnIndexOrThrow("address")
+            val iDate = c.getColumnIndexOrThrow("date")
+            val iBody = c.getColumnIndexOrThrow("body")
+            while (c.moveToNext()) {
+                read++
+                val sender = c.getString(iAddr) ?: continue
+                val ts = c.getLong(iDate)
+                val body = c.getString(iBody) ?: continue
+                if (ingest(sender, ts, body) == 1) stored++
+            }
+        }
+        return Backfill(read, stored)
+    }
+
     // ------------------------------------------------------------------ live SMS
     /**
      * Handles one incoming message.
-     * Returns 0 ignored, 1 stored, 2 stored but needs review, 3 recorded as a balance.
+     * Returns 0 ignored, 1 stored, 2 stored but needs review.
      *
      * Every message is written to the log with what happened to it, even one from a
      * sender we don't recognise as a bank, so nothing the app received is ever
@@ -246,38 +265,20 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
     }
 
     private suspend fun classify(bank: String, sender: String, ts: Long, body: String): Pair<Int, String> {
-        // 1. Is this the answer to a balance enquiry we sent?
-        val req = dao.openRequest(bank, ts - REPLY_WINDOW_MS)
-        if (req != null) {
-            val bal = Parser.balanceFromReply(body)
-            if (bal != null) {
-                // If the reply names an account, it has to be one of ours at this
-                // bank. A last4 that matches nothing we hold means this is not the
-                // reply we are waiting for, however much else looks right, so it
-                // is not written in as a balance.
-                val named = LAST4.find(body)?.groupValues?.get(1)?.takeLast(4)
-                val namedAccount = named?.let { n ->
-                    dao.accountsNow().firstOrNull { it.bank == bank && it.last4 == n }
-                }
-                if (named != null && namedAccount == null) {
-                    return 0 to "reply from $bank names account ****$named, which is not one of yours"
-                }
-                val target = namedAccount?.id ?: req.accountId
-                dao.addAnchor(ManualAnchor(accountId = target, ts = ts, balance = bal))
-                dao.markAnswered(req.id)
-                return 3 to "balance $bal saved to $target"
-            }
-            // Not a balance reply after all. Leave the request open in case the
-            // real reply is still coming, and fall through so this message gets
-            // a normal chance to be parsed as a transaction instead of being
-            // dropped just because a balance check happens to be pending.
-        }
-
-        // 2. Only messages newer than the cutoff become transactions.
+        // Only messages newer than the cutoff become transactions.
         if (ts < cutoff()) return 0 to "older than the cutoff, not counted"
 
         val p = Parser.parse(sender, body)
             ?: return 0 to "not a transaction (promotion, OTP or notice)"
+
+        val hash = sha256(body)
+        // An older build kept the sender's timestamp in smsKey. Every format
+        // ever used ends in this same hash, so this catches a message already
+        // recorded under a smsKey shaped differently than today's - the exact
+        // gap that let a backfill re-scan duplicate a whole account's history
+        // when that format changed.
+        if (dao.smsKeyPatternExists("$sender|%$hash")) return 0 to "already recorded"
+
         val accId = accountIdOf(p)
         val known = HashSet(dao.accountsNow().map { it.id })
 
@@ -292,14 +293,13 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
                     name = defaultName(p.bank, p.last4, type), fromCard = p.viaCard
                 )
             )
-            seedCommandsFor(p.bank)
             autoLinkCards()
         }
 
         val needsReview = p.kind == Kind.UNKNOWN || p.confidence < 0.6 || accId == null
         val stored = dao.addTxn(
             Txn(
-                smsKey = smsKey(sender, ts, body), accountId = accId, ts = ts,
+                smsKey = "$sender|$hash", accountId = accId, ts = ts,
                 kind = p.kind.name, amount = p.amount, party = p.party, ruleId = p.ruleId,
                 statedBalance = p.statedBalance, availableLimit = p.availableLimit,
                 currency = p.currency, confidence = p.confidence, needsReview = needsReview,
@@ -310,35 +310,4 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
         val what = "${p.kind} ${p.amount ?: ""} ${accId ?: "no account"} by ${p.ruleId ?: "no rule"}"
         return if (needsReview) 2 to "needs review: $what" else 1 to "saved: $what"
     }
-
-    // ------------------------------------------------------------------ balance enquiry
-    /**
-     * Default balance enquiry codes. Public sources disagree on some of these and
-     * banks change them, so every field is editable in Setup. Nothing is sent
-     * without the user tapping a button.
-     */
-    private fun defaultsFor(bank: String): BankCommand? = when (bank) {
-        // HDFC moved SMS banking to 7308080808. The old 5676712 now replies
-        // "This transaction is currently unavailable".
-        "HDFC" -> BankCommand("HDFC", "7308080808", "bal", "18002703333")
-        "KOTAK" -> BankCommand("KOTAK", "9971056767", "BAL", "18002740110")
-        "SBI" -> BankCommand("SBI", "09223766666", "BAL", "09223766666")
-        "ICICI" -> BankCommand("ICICI", "9215676766", "IBAL", "9594612612")
-        "UCO" -> BankCommand("UCO", "56161", "UCOBAL", "09278792787")
-        "AXIS" -> BankCommand("AXIS", "56161600", "BAL", "18004195959")
-        else -> null
-    }
-
-    suspend fun seedCommandsFor(bank: String) {
-        defaultsFor(bank)?.let { dao.seedCommand(it) }
-    }
-
-    suspend fun seedAllCommands() {
-        for (b in dao.accountsNow().map { it.bank }.distinct()) seedCommandsFor(b)
-    }
-
-    /** Opens a request row so the bank's reply can be matched back to this account. */
-    suspend fun openBalanceRequest(account: Account): Long =
-        dao.addRequest(BalanceRequest(bank = account.bank, accountId = account.id,
-            ts = System.currentTimeMillis()))
 }
