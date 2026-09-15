@@ -241,7 +241,7 @@ private fun MarkSubscriptionDialog(t: Txn, onDismiss: () -> Unit, onConfirm: (In
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Mark as a subscription?") },
+        title = { Text("Mark as a subscription") },
         text = {
             Column(
                 // One animation for the whole panel, so opening the custom field grows the
