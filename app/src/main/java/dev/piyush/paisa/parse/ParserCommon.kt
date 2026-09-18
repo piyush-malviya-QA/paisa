@@ -19,7 +19,19 @@ data class Parsed(
     val party: String?,
     val viaCard: Boolean,
     val confidence: Double,
-    val generic: Boolean
+    val generic: Boolean,
+    // Transfer lifecycle. Appended with defaults so every existing positional
+    // construction of Parsed keeps compiling.
+    /** The UTR, normalised. The only key strong enough to pair two legs of a transfer. */
+    val transferRef: String? = null,
+    /** This message alone must not move a balance - the transfer can still fail. */
+    val provisional: Boolean = false,
+    /** Rule id this message completes, if it is a completion notice. */
+    val confirms: String? = null,
+    val transferOut: Boolean = false,
+    val transferIn: Boolean = false,
+    /** A wording variant the exact rules missed: park it, never guess a direction. */
+    val quarantine: Boolean = false
 )
 
 internal val RO = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
@@ -29,7 +41,17 @@ internal class Rule(
     val id: String, val bank: String, val kind: Kind, val acct: AcctType,
     val pattern: Regex, val bal: Regex? = null, val avl: Regex? = null,
     val require: Regex? = null, val viaCard: Boolean = false,
-    val fastag: Boolean = false, val noAmount: Boolean = false
+    val fastag: Boolean = false, val noAmount: Boolean = false,
+    val ref: Regex? = null, val provisional: Boolean = false,
+    val confirms: String? = null, val transferOut: Boolean = false,
+    val transferIn: Boolean = false, val quarantine: Boolean = false,
+    /**
+     * Match precedence, assigned by codegen from the tags above, never by hand:
+     * 0 transfer lifecycle, 10 ordinary bank rule, 20 quarantine. The generated
+     * list is emitted in this order. The generic fallback is not a rule at all -
+     * it lives after the matching loop, so it is always last.
+     */
+    val tier: Int = 10
 )
 
 /** Which bank sent the message. Shared: both a bank-account and a card SMS need it. */
@@ -120,6 +142,7 @@ internal val keepOverride = listOf(
 internal val balAvl = rx("""Avl\.?\s*(?:Bal|bal|Balance)\.?\s*(?:in your A/c is\s*)?[:\s]*(?:INR|Rs)?\.?\s*(?<bal>-?\d[\d,]*(?:\.\d{1,2})?)""")
 internal val balPlain = rx("""\bBal\.?[:\s]*(?:INR|Rs)?\.?\s*(?<bal>-?\d[\d,]*(?:\.\d{1,2})?)""")
 internal val avlLimit = rx("""(?:Avl|Available)\.?\s*(?:Limit|Lmt|LIMIT)\s*(?:IS)?[:\s]*(?:INR|Rs)?\.?\s*(?<avl>-?\d[\d,]*(?:\.\d{1,2})?)""")
+internal val refPat = rx("""(?:UTR(?:\s*Ref)?|Txn\s*No|Transaction\s*No|RRN)\.?\s*:?\s*(?<ref>[A-Za-z0-9]{3,}(?:[-/][A-Za-z0-9]{2,}){0,3})(?![A-Za-z0-9])""")
 internal val gDebit = rx("""\b(debited|debit|spent|sent|withdrawn|paid|deducted|purchase|transferred)\b""")
 internal val gCredit = rx("""\b(credited|credit|received|deposited|refund|reversal)\b""")
 internal val gAmount = rx("""(?:INR|Rs|USD)\.?\s*(?<amt>\d[\d,]*(?:\.\d{1,2})?)""")
@@ -143,6 +166,19 @@ internal fun grab(r: Regex, text: String, name: String): Double? {
     val m = r.find(text) ?: return null
     return num(g(m, name))
 }
+
+internal fun grabStr(r: Regex, text: String, name: String): String? {
+    val m = r.find(text) ?: return null
+    return g(m, name)
+}
+
+/**
+ * Folds a reference to one comparable form, so ABC-123, abc/123 and ABC123 are one
+ * key. The length floor turns a junk capture into null, which sends the message to
+ * review - a safe failure, where a wrong correlation would move money.
+ */
+internal fun normRef(s: String?): String? =
+    s?.uppercase()?.filter { it.isLetterOrDigit() }?.takeIf { it.length >= 6 }
 
 internal fun round2(v: Double) = kotlin.math.round(v * 100) / 100.0
 

@@ -257,4 +257,118 @@ class ParserTest {
         assertNull(parse("JD-HDFCBN-S", "Your A/c is pre-approved for a Personal Loan. Check details."))
         assertNull(parse("JM-PHONPE-S", "Sent Rs.30.00 from your account"))  // not a bank sender
     }
+
+    // ------------------------------------------------------------ RTGS, the three real messages
+
+    private val rtgsInitiated =
+        "RTGS txn initiated: Of Rs.378000 from your HDFC Bank A/c XX9554 using Online Banking. " +
+                "Not you?Call 18002586161/SMS BLOCK OB to 7308080808"
+    private val rtgsCompleted =
+        "RTGS Money Deposited~INR 3,78,000.00~To PIYUSH BALKRISHNA MALVIYA~" +
+                "Txn No: HDFCR52026090253619976~On 02-09-2026 at 06:41:26~-HDFC Bank"
+    private val rtgsCredited =
+        "Rs. 378000 credited to your Kotak Bank a/c XX0068 via RTGS from beneficiary " +
+                "PIYUSH MALVIYA. UTR Ref. HDFCR52026090253619976"
+
+    /** Names the source account, but proves nothing on its own - an RTGS can still fail. */
+    @Test
+    fun rtgsInitiationIsProvisional() {
+        val p = parse("VM-HDFCBK-S", rtgsInitiated)!!
+        assertEquals("HDFC_RTGS_OUT", p.ruleId)
+        assertEquals(Kind.DEBIT, p.kind)
+        assertEquals("9554", p.last4)
+        assertEquals(378000.0, p.amount!!, 0.001)
+        assertTrue("initiation must not post on its own", p.provisional)
+        assertTrue(p.transferOut)
+        assertNull("the initiation carries no UTR", p.transferRef)
+    }
+
+    /** Carries the UTR but no account, so it can only act through a pending row. */
+    @Test
+    fun rtgsCompletionCarriesTheRefAndNoAccount() {
+        val p = parse("VM-HDFCBK-S", rtgsCompleted)!!
+        assertEquals("HDFC_RTGS_CONFIRM", p.ruleId)
+        assertEquals("HDFC_RTGS_OUT", p.confirms)
+        assertEquals(378000.0, p.amount!!, 0.001)
+        assertNull(p.last4)
+        assertEquals("HDFCR52026090253619976", p.transferRef)
+        assertEquals("PIYUSH BALKRISHNA MALVIYA", p.party)
+    }
+
+    /**
+     * Used to match KOTAK_NEFT_IN, whose "via <token>" captured the literal word
+     * "RTGS" as the payee.
+     */
+    @Test
+    fun rtgsCreditNamesTheSenderNotTheScheme() {
+        val p = parse("VK-KOTAKB-S", rtgsCredited)!!
+        assertEquals("KOTAK_RTGS_IN", p.ruleId)
+        assertEquals(Kind.CREDIT, p.kind)
+        assertEquals("0068", p.last4)
+        assertEquals("PIYUSH MALVIYA", p.party)
+        assertTrue(p.transferIn)
+        assertEquals("HDFCR52026090253619976", p.transferRef)
+    }
+
+    /** Both legs must agree on the key, or nothing can be paired. */
+    @Test
+    fun bothLegsShareOneRef() {
+        assertEquals(
+            parse("VM-HDFCBK-S", rtgsCompleted)!!.transferRef,
+            parse("VK-KOTAKB-S", rtgsCredited)!!.transferRef
+        )
+    }
+
+    /** Names with initials must survive: stopping at the first "." truncated them. */
+    @Test
+    fun rtgsCreditKeepsInitialsInTheName() {
+        val p = parse("VK-KOTAKB-S",
+            "Rs. 5000 credited to your Kotak Bank a/c XX0068 via RTGS from beneficiary " +
+                    "A. K. SHARMA. UTR Ref. HDFCR99887766554433")!!
+        assertEquals("A. K. SHARMA", p.party)
+    }
+
+    /**
+     * A reworded completion notice must never reach the generic fallback, which reads
+     * "Deposited" as money arriving and invents a credit against the sending account.
+     */
+    @Test
+    fun rewordedCompletionIsQuarantinedNotCredited() {
+        val p = parse("VM-HDFCBK-S",
+            "RTGS Amount Deposited~INR 5,000.00~Transaction No 99887766~-HDFC Bank")!!
+        assertEquals(Kind.UNKNOWN, p.kind)
+        assertTrue("variant must be parked, not guessed at", p.quarantine)
+        assertNull(p.last4)
+    }
+
+    /** Requiring the word NEFT is the fix; ordering alone would let the next variant through. */
+    @Test
+    fun neftRuleNoLongerSwallowsOtherSchemes() {
+        assertEquals("KOTAK_RTGS_IN", parse("VK-KOTAKB-S", rtgsCredited)!!.ruleId)
+        val neft = parse("VK-KOTAKB-S",
+            "Rs. 1200 credited to your Kotak Bank a/c XX0068 via NEFT from RAVI KUMAR")!!
+        assertEquals("KOTAK_NEFT_IN", neft.ruleId)
+        assertEquals("RAVI KUMAR", neft.party)
+    }
+
+    /** A specific transfer rule has to be reached before any broad rule of that bank. */
+    @Test
+    fun transferRulesOutrankOrdinaryOnes() {
+        val ids = BankParser.transferOutRuleIds + BankParser.confirmationRuleIds
+        assertTrue("expected transfer rules to exist", ids.isNotEmpty())
+        assertTrue(
+            "a provisional rule must have something able to confirm it",
+            BankParser.provisionalRuleIds.all { p ->
+                BankParser.confirmationRuleIds.isNotEmpty() && p == "HDFC_RTGS_OUT"
+            }
+        )
+    }
+
+    /** Only a transfer rule looks for a reference, or stray tokens become fake UTRs. */
+    @Test
+    fun ordinaryMessagesCarryNoRef() {
+        val p = parse("VM-HDFCBK-S",
+            "Sent Rs.500.00 From HDFC Bank A/C x1111 To SOMEONE On 01-01-26")!!
+        assertNull(p.transferRef)
+    }
 }

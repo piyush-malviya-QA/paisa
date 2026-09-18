@@ -41,6 +41,9 @@ object DeletedAccounts {
 private const val LOG_KEEP = 200
 private const val LOG_SLACK = 50
 
+/** Attempts before a write that keeps hitting a locked database is given up on. */
+private const val BUSY_ATTEMPTS = 3
+
 class Repo(private val ctx: Context, val dao: PaisaDao) {
 
     data class Discovery(val read: Int, val accounts: Int, val cutoff: Long)
@@ -92,6 +95,32 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
     }
 
     suspend fun cutoff(): Long = dao.setting(KEY_CUTOFF)?.toLongOrNull() ?: 0L
+
+    /**
+     * SQLite takes one writer at a time, and each SMS broadcast is handled on its own
+     * coroutine, so two messages arriving together can collide. Matched on the message
+     * rather than an exception type because production opens the database through
+     * SQLCipher and tests open it through the framework, and the two throw differently.
+     */
+    private fun isBusy(e: Throwable): Boolean {
+        val m = (e.message ?: "").lowercase()
+        return "database is locked" in m || "database is busy" in m ||
+                "sqlite_busy" in m || "locked" in e::class.java.simpleName.lowercase()
+    }
+
+    private suspend fun <T> withBusyRetry(block: suspend () -> T): T {
+        var wait = 50L
+        repeat(BUSY_ATTEMPTS - 1) {
+            try {
+                return block()
+            } catch (e: Exception) {
+                if (!isBusy(e)) throw e
+                kotlinx.coroutines.delay(wait + (0..40).random())
+                wait *= 3
+            }
+        }
+        return block()
+    }
 
     // ------------------------------------------------------------------ add and delete
     suspend fun deletedIds(): Set<String> = DeletedAccounts.parse(dao.setting(KEY_DELETED))
@@ -248,11 +277,16 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
             outcome = "unknown sender, not from a recognised bank"
         } else {
             try {
-                val r = classify(bank, sender, ts, body)
+                val r = withBusyRetry { classify(bank, sender, ts, body) }
                 result = r.first
                 outcome = r.second
             } catch (e: Exception) {
-                outcome = "error: ${e.message}"
+                // Contention is not a parse failure. Nothing was written, so the next
+                // backfill offers this message again - the smsKey dedup is keyed on a
+                // stored row, and there is none. Saying so distinctly is what keeps a
+                // lost write from looking like "read it, wasn't a transaction".
+                outcome = if (isBusy(e)) "database was busy; will be retried on the next scan"
+                else "error: ${e.message}"
             }
         }
         dao.addLog(RawLog(ts = ts, sender = sender, body = body, outcome = outcome))
@@ -314,18 +348,188 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
             autoLinkCards()
         }
 
-        val needsReview = p.kind == Kind.UNKNOWN || p.confidence < 0.6 || accId == null
-        val stored = dao.addTxn(
-            Txn(
-                smsKey = "$sender|$hash", accountId = accId, ts = ts,
-                kind = p.kind.name, amount = p.amount, party = p.party, ruleId = p.ruleId,
-                statedBalance = p.statedBalance, availableLimit = p.availableLimit,
-                currency = p.currency, confidence = p.confidence, needsReview = needsReview,
-                sender = sender, body = body
-            )
+        val smsKey = "$sender|$hash"
+        val row = Txn(
+            smsKey = smsKey, accountId = accId, ts = ts,
+            kind = p.kind.name, amount = p.amount, party = p.party, ruleId = p.ruleId,
+            statedBalance = p.statedBalance, availableLimit = p.availableLimit,
+            currency = p.currency, confidence = p.confidence, needsReview = false,
+            sender = sender, body = body,
+            // Carried from the parse so the receiving leg keeps the key that pairs it
+            // with the sending one, and so a parked confirmation still knows its UTR
+            // when the initiation turns up later.
+            transferRef = p.transferRef
         )
+
+        // ------------------------------------------------ transfer lifecycle
+        // Handled before the ordinary store path, because each of these messages
+        // describes a stage of a transfer rather than a transaction of its own.
+        if (p.quarantine) return park(row, "wording we don't recognise; not counted as money in")
+        if (p.confirms != null) return confirm(p, row)
+        if (p.provisional) return hold(p, row)
+        if (p.transferOut && p.transferRef != null) return outgoingLeg(p, row)
+
+        val needsReview = p.kind == Kind.UNKNOWN || p.confidence < 0.6 || accId == null
+        val stored = persist(row.copy(needsReview = needsReview))
         if (stored == -1L) return 0 to "already recorded"
         val what = "${p.kind} ${p.amount ?: ""} ${accId ?: "no account"} by ${p.ruleId ?: "no rule"}"
         return if (needsReview) 2 to "needs review: $what" else 1 to "saved: $what"
+    }
+
+    /** Every write goes through here, so no path can store a contradictory state. */
+    private suspend fun persist(t: Txn): Long {
+        TxnState.check(t)
+        return dao.addTxn(t)
+    }
+
+    /** Files a message for the user to look at, naming no account and moving no money. */
+    private suspend fun park(row: Txn, why: String): Pair<Int, String> {
+        val stored = persist(
+            row.copy(
+                accountId = null, needsReview = true,
+                status = STATUS_UNMATCHED_CONFIRMATION
+            )
+        )
+        if (stored == -1L) return 0 to "already recorded"
+        return 2 to "needs review: $why"
+    }
+
+    /**
+     * The "initiated" half. It names the account but proves nothing - the transfer can
+     * still fail - so it waits in review and moves no balance until the bank confirms.
+     * needsReview is forced regardless of confidence: this is not the parser being
+     * unsure, it is the transfer not having happened yet.
+     */
+    private suspend fun hold(p: Parsed, row: Txn): Pair<Int, String> {
+        if (row.accountId == null) return park(row, "transfer initiated, but no account named")
+        val stored = persist(
+            row.copy(needsReview = true, status = STATUS_AWAITING_CONFIRMATION, transferRef = null)
+        )
+        if (stored == -1L) return 0 to "already recorded"
+        // The completion notice may already be sitting in review, if the two messages
+        // arrived out of order.
+        val settled = settleStoredConfirmation(p, row)
+        // 1 when it settled, because money actually moved - that is what makes the
+        // caller re-check budgets.
+        return if (settled) 1 to "transfer confirmed by a notice that arrived first"
+        else 2 to "waiting for the bank to confirm this transfer"
+    }
+
+    /**
+     * The completion notice. It carries the UTR but names no account, so it can only
+     * act through a pending row - and only when exactly one matches. Zero or several,
+     * and it goes to review rather than clearing a debit that might not be this one.
+     */
+    private suspend fun confirm(p: Parsed, row: Txn): Pair<Int, String> {
+        val amount = p.amount ?: return park(row, "completion notice with no amount")
+        val ref = p.transferRef
+        val outIds = BankParser.transferOutRuleIds
+
+        val candidates = dao.awaitingConfirmation(
+            ruleId = p.confirms!!,
+            paise = TransferReconciler.paise(amount),
+            fromTs = row.ts - TransferReconciler.CONFIRM_WINDOW_MS,
+            toTs = row.ts + TransferReconciler.CONFIRM_SKEW_MS
+        )
+        when (val d = TransferReconciler.decide(candidates, ref, row.ts)) {
+            is TransferReconciler.Decision.Post -> {
+                if (dao.postPending(d.pendingId, d.ref, d.postedTs, outIds) == 1)
+                    return 1 to "transfer confirmed and posted, ref ${d.ref}"
+                // Lost the row to someone else. Whether that someone posted it is the
+                // only question, and only the database can answer it now.
+                if (ref != null && dao.outLegExists(ref, outIds))
+                    return 0 to "already posted by an earlier message"
+                return park(row, "the transfer this confirms changed while posting")
+            }
+            TransferReconciler.Decision.Ambiguous ->
+                return park(row, "several transfers of this amount are waiting; can't tell which")
+            TransferReconciler.Decision.NoMatch, TransferReconciler.Decision.AlreadyApplied -> Unit
+        }
+
+        // Nothing pending. Either another message already posted this transfer - in
+        // which case saying so again is noise - or we never saw the initiation.
+        if (ref != null && dao.outLegExists(ref, outIds))
+            return 0 to "already posted by an earlier message"
+        return park(row, "completion notice we couldn't match to a transfer")
+    }
+
+    /**
+     * An outgoing leg that is proof in itself - a bank's routine "your account was
+     * debited" alert for a transfer it already told us about.
+     *
+     * It either settles the pending row or becomes the debit, never both. Letting it
+     * post independently would leave the pending row waiting forever while an
+     * unconfirmed debit sat in the balance.
+     */
+    private suspend fun outgoingLeg(p: Parsed, row: Txn): Pair<Int, String> {
+        val ref = p.transferRef!!
+        val outIds = BankParser.transferOutRuleIds
+        val amount = p.amount
+
+        if (amount != null) {
+            // Every provisional rule, not just one: with two banks configured, taking
+            // "the first" would look for a pending transfer at the wrong bank. Pooling
+            // them and then insisting on a single candidate keeps the refusal to guess.
+            val candidates = BankParser.provisionalRuleIds.flatMap { id ->
+                dao.awaitingConfirmation(
+                    ruleId = id,
+                    paise = TransferReconciler.paise(amount),
+                    fromTs = row.ts - TransferReconciler.CONFIRM_WINDOW_MS,
+                    toTs = row.ts + TransferReconciler.CONFIRM_SKEW_MS
+                )
+            }.filter { it.accountId == row.accountId }
+            val d = TransferReconciler.decide(candidates, ref, row.ts)
+            if (d is TransferReconciler.Decision.Post &&
+                dao.postPending(d.pendingId, d.ref, d.postedTs, outIds) == 1
+            ) return 1 to "transfer posted from the bank's debit alert, ref $ref"
+        }
+
+        // Guarded inside the insert itself: two broadcasts are handled on separate
+        // coroutines, and a check followed by a write would let both through.
+        val inserted = dao.insertDebitIfNoOutLeg(
+            smsKey = row.smsKey, accountId = row.accountId, ts = row.ts, kind = row.kind,
+            amount = row.amount, party = row.party, ruleId = row.ruleId,
+            statedBalance = row.statedBalance, availableLimit = row.availableLimit,
+            currency = row.currency, confidence = row.confidence,
+            needsReview = row.accountId == null, sender = row.sender, body = row.body,
+            status = STATUS_ORDINARY, ref = ref, outRuleIds = outIds
+        )
+        if (inserted == -1L) return 0 to "this transfer is already recorded, ref $ref"
+        return 1 to "saved: transfer out ${row.amount ?: ""} ref $ref"
+    }
+
+    /**
+     * The out-of-order case: a completion notice was parked before its initiation
+     * arrived. Claiming it and posting the debit happen together or not at all.
+     */
+    private suspend fun settleStoredConfirmation(p: Parsed, row: Txn): Boolean {
+        val amount = p.amount ?: return false
+        // Only the confirmation rules that complete THIS initiation rule. Another
+        // bank's completion notice of the same amount must not settle this transfer.
+        val confirmIds = BankParser.confirmsByRuleId
+            .filterValues { it == p.ruleId }.keys
+        for (confirmId in confirmIds) {
+            val stored = dao.unmatchedConfirmations(
+                confirmRuleId = confirmId,
+                paise = TransferReconciler.paise(amount),
+                fromTs = row.ts - TransferReconciler.CONFIRM_SKEW_MS,
+                toTs = row.ts + TransferReconciler.CONFIRM_WINDOW_MS
+            )
+            // Same refusal to guess as the forward path: one candidate, or none.
+            val one = stored.singleOrNull() ?: continue
+            val ref = one.transferRef ?: continue
+            val pending = dao.awaitingConfirmation(
+                ruleId = p.ruleId ?: return false,
+                paise = TransferReconciler.paise(amount),
+                fromTs = row.ts - TransferReconciler.CONFIRM_SKEW_MS,
+                toTs = row.ts + TransferReconciler.CONFIRM_SKEW_MS
+            ).singleOrNull() ?: continue
+            if (dao.reconcileReverse(
+                    confirmationId = one.id, pendingId = pending.id, ref = ref,
+                    postedTs = one.ts, outRuleIds = BankParser.transferOutRuleIds
+                )
+            ) return true
+        }
+        return false
     }
 }

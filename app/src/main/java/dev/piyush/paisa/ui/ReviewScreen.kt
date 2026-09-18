@@ -102,6 +102,7 @@ fun ReviewCard(t: Txn, vm: Vm, ui: UiState) {
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            TransferNotice(t)
             Spacer(Modifier.height(8.dp))
             // The message body itself is not a control — one expander below owns the
             // toggle, so a screen reader is offered it once rather than twice.
@@ -187,17 +188,79 @@ fun ReviewCard(t: Txn, vm: Vm, ui: UiState) {
                 singleLine = true, modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(12.dp))
+            val awaiting = t.status == STATUS_AWAITING_CONFIRMATION
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
-                    enabled = acc != null && amountValid,
-                    onClick = { vm.resolve(t, acc!!, kind, amt.toDouble()) },
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)
-                ) { Text("Save") }
+                // For a transfer still waiting on its bank, saving is an override, not
+                // the expected next step, so it neither reads nor looks like the
+                // recommended action. Doing nothing is.
+                if (awaiting) {
+                    OutlinedButton(
+                        enabled = acc != null && amountValid,
+                        onClick = { vm.resolve(t, acc!!, kind, amt.toDouble()) },
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)
+                    ) { Text("Post it anyway") }
+                } else {
+                    Button(
+                        enabled = acc != null && amountValid,
+                        onClick = { vm.resolve(t, acc!!, kind, amt.toDouble()) },
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)
+                    ) { Text("Save") }
+                }
                 OutlinedButton(
                     onClick = { vm.notATransaction(t) },
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)
                 ) { Text("Not a transaction") }
             }
+        }
+    }
+}
+
+/**
+ * Says why a transfer row is here, because "needs review" alone reads as "the app
+ * couldn't parse this" when the truth is the opposite: it parsed fine, and the bank
+ * simply hasn't said the money moved yet. Without this the obvious move is to save
+ * it, which records a transfer that may still fail.
+ */
+@Composable
+private fun TransferNotice(t: Txn) {
+    val (line, detail) = when (t.status) {
+        STATUS_AWAITING_CONFIRMATION ->
+            "Waiting for the bank to confirm" to
+                    "This transfer has started but isn't confirmed, so it isn't counted " +
+                    "in your balance yet. It'll post on its own when the bank confirms it."
+        STATUS_UNMATCHED_CONFIRMATION ->
+            "Completion notice we couldn't match" to
+                    ("Your bank says a transfer went through" +
+                            (t.transferRef?.let { " (ref $it)" } ?: "") +
+                            ", but we couldn't tell which one, so nothing was changed.")
+        else -> return
+    }
+    Spacer(Modifier.height(8.dp))
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Default.HourglassEmpty, null,
+                    Modifier.size(15.dp),
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    line,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+            )
         }
     }
 }

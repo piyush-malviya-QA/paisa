@@ -40,8 +40,8 @@ android {
         applicationId = "dev.piyush.paisa"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "2.6"
+        versionCode = 10
+        versionName = "2.7"
     }
     signingConfigs {
         if (canSignRelease) {
@@ -115,4 +115,14 @@ dependencies {
     implementation("androidx.glance:glance-material3:1.1.1")
     ksp("androidx.room:room-compiler:$room")
     testImplementation("junit:junit:4.13.2")
+    // The parser is pure and needs none of this, but the transfer reconciliation and
+    // the balance rollup are only wrong in ways a real database shows: a duplicate
+    // that a unique index catches, a conditional UPDATE that changes no rows, two
+    // coroutines racing for one pending transfer. Robolectric runs those on the JVM.
+    // PaisaDb.buildInMemoryForTest opens without SQLCipher, whose native library a
+    // plain JVM cannot load.
+    testImplementation("org.robolectric:robolectric:4.13")
+    testImplementation("androidx.test:core:1.6.1")
+    testImplementation("androidx.room:room-testing:$room")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
 }

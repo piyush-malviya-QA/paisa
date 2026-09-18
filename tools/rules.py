@@ -55,8 +55,40 @@ BAL_AVL = r'Avl\.?\s*(?:Bal|bal|Balance)\.?\s*(?:in your A/c is\s*)?[:\s]*(?:INR
 BAL_PLAIN = r'\bBal\.?[:\s]*(?:INR|Rs)?\.?\s*(?P<bal>-?\d[\d,]*(?:\.\d{1,2})?)'
 AVL_LIMIT = r'(?:Avl|Available)\.?\s*(?:Limit|Lmt|LIMIT)\s*(?:IS)?[:\s]*(?:INR|Rs)?\.?\s*(?P<avl>-?\d[\d,]*(?:\.\d{1,2})?)'
 
+# ---------------------------------------------------------------- transfer references
+# A UTR is what ties the two halves of one transfer together: the sending bank's
+# completion notice and the receiving bank's credit both print it. It is the only
+# correlation key strong enough to move money on - amount and time are not, because
+# two transfers of the same value on one day are ordinary.
+#
+# Prefer a per-rule pattern anchored to that bank's real template. REF below is only
+# a fallback for a template nobody has sampled yet: it cannot allow spaces inside the
+# capture, or "Txn No: ABC123 On 02-09-2026" swallows the date and correlates wrongly.
+REF = (r'(?:UTR(?:\s*Ref)?|Txn\s*No|Transaction\s*No|RRN)\.?\s*:?\s*'
+       r'(?P<ref>[A-Za-z0-9]{3,}(?:[-/][A-Za-z0-9]{2,}){0,3})(?![A-Za-z0-9])')
+REF_HDFC_RTGS = r'Txn\s*No\.?\s*:?\s*(?P<ref>[A-Za-z0-9]+)(?![A-Za-z0-9])'
+REF_KOTAK_RTGS = r'UTR\s*Ref\.?\s*:?\s*(?P<ref>[A-Za-z0-9]+)(?![A-Za-z0-9])'
+
 # id, bank, kind, acct, pattern, extras
 # Every pattern uses NAMED groups only. Group order can never break a rule again.
+#
+# Transfer extras, for the two-message RTGS/NEFT shape where a bank says "initiated"
+# first and "completed" later. All bank-agnostic - the Kotlin reacts to the tags, never
+# to a bank name, so another bank is a rules.py edit and nothing else:
+#
+#   'provisional'  this message alone must NOT move the balance (the transfer can still
+#                  fail). Stored awaiting confirmation, visible in Review.
+#   'confirms'     id of the provisional rule this message completes. Resolves exactly
+#                  one pending row or goes to Review - it never guesses.
+#   'transfer_out' / 'transfer_in'   the two legs of one transfer, paired by UTR only.
+#   'quarantine'   loose catch for a wording variant the exact rule missed. Routes to
+#                  Review so a completion notice can never be read as a credit.
+#   'ref'          per-rule UTR pattern, anchored to that bank's template.
+#
+# BEFORE giving a bank a 'provisional' rule, check its real messages: if that bank also
+# sends a routine "your account was debited" alert for the same transfer and that alert
+# carries NO reference, nothing can correlate the two and the account is debited twice.
+# Codegen cannot detect this - it has to be checked against samples.
 #
 # Split in two, matching the two separate engines this generates: BANK_RULES
 # covers money moving in a bank account (including a debit card or FASTag tied
@@ -97,6 +129,23 @@ BANK_RULES = [
   r'Amt\s+Deducted!\s*Rs\.?\s*'+AMT+r'\s+from\s+your\s+HDFC\s+Bank\s+A/c\s+[xX]*'+ACC+r'\s+for\s+(?P<party>.+?)\s+via',{}),
  ('HDFC_OB_PAY','HDFC','DEBIT','BANK',
   r'Paid\s+Rs\.?\s*'+AMT+r'\s+For:\s*(?P<party>.+?)\s+From\s+HDFC\s+Bank\s+A/c\s+[xX]*'+ACC,{}),
+ # HDFC RTGS, which is two messages. The first names the source account but proves
+ # nothing - an RTGS can still fail after it is initiated - so it waits. The second
+ # proves the money left but names no account, and carries the UTR. Together they
+ # post one debit; alone, neither does.
+ ('HDFC_RTGS_OUT','HDFC','DEBIT','BANK',
+  r'RTGS\s+txn\s+initiated:?\s*Of\s+Rs\.?\s*'+AMT+r'\s+from\s+your\s+HDFC\s+Bank\s+A/c\s+[xX]*'+ACC,
+  {'provisional':True,'transfer_out':True}),
+ ('HDFC_RTGS_CONFIRM','HDFC','DEBIT','BANK',
+  r'RTGS\s+Money\s+Deposited.*?INR\s*'+AMT+r'.*?To\s+(?P<party>[^~]+)',
+  {'confirms':'HDFC_RTGS_OUT','ref':REF_HDFC_RTGS}),
+ # Safety net for a reworded completion notice. Without it a variant falls through to
+ # the generic fallback, which reads "Deposited" as money ARRIVING and invents a credit.
+ # Tier ordering (see codegen) keeps this behind every exact rule, so it only ever
+ # catches what they missed.
+ ('HDFC_RTGS_QUARANTINE','HDFC','UNKNOWN','BANK',
+  r'RTGS\b.*?(?:Money|Amount|Amt)\s+(?:Deposited|Credited|Transferred)',
+  {'quarantine':True}),
  # HDFC debit card. The money leaves the bank account. "BLOCK DC" is the marker.
  ('HDFC_DC_ATM','HDFC','DEBIT','BANK',
   r'Rs\.?\s*'+AMT+r'\s+withdrawn\s+from\s+HDFC\s+Bank\s+Card\s+[xX]*'+ACC+r'\s+at\s+(?P<party>.+?)\s+on\s',
@@ -114,8 +163,20 @@ BANK_RULES = [
   r'Received\s+Rs\.?\s*'+AMT+r'\s+in\s+your\s+Kotak\s+Bank\s+A/?[Cc]\s+[xX]*'+ACC+r'\s+from\s+(?P<party>.+?)\s+on\s',{}),
  ('KOTAK_NACH_IN','KOTAK','CREDIT','BANK',
   r'INR\s*'+AMT+r'\s+is\s+credited\s+to\s+your\s+Account\s+[xX]*'+ACC+r'\s+on\s+\S+\s+towards\s+(?P<party>.+?)\s+Kotak',{}),
+ # The receiving half of an RTGS. No waiting here: once the bank says credited, the
+ # money has arrived. Party is the sender's name, and must not stop at the first "."
+ # or "A. K. Sharma" is truncated to "A".
+ ('KOTAK_RTGS_IN','KOTAK','CREDIT','BANK',
+  r'Rs\.?\s*'+AMT+r'\s+credited\s+to\s+your\s+Kotak\s+Bank\s+a/c\s+[xX]*'+ACC+
+  r'\s+via\s+RTGS\s+from\s+(?:beneficiary\s+)?(?P<party>.+?)\.?(?:\s*UTR\b|\Z)',
+  {'transfer_in':True,'ref':REF_KOTAK_RTGS}),
+ # Was r'via\s+(?P<party>\S+)', which matched ANY "via <token>" - that is how an RTGS
+ # message ended up on a rule named NEFT, with "RTGS" captured as the payee. Requiring
+ # the word NEFT is the actual fix; ordering alone would leave the next variant to
+ # be mislabelled the same way.
  ('KOTAK_NEFT_IN','KOTAK','CREDIT','BANK',
-  r'Rs\.?\s*'+AMT+r'\s+credited\s+to\s+your\s+Kotak\s+Bank\s+a/c\s+[xX]*'+ACC+r'\s+via\s+(?P<party>\S+)',{}),
+  r'Rs\.?\s*'+AMT+r'\s+credited\s+to\s+your\s+Kotak\s+Bank\s+a/c\s+[xX]*'+ACC+
+  r'\s+via\s+NEFT\b(?:\s+from\s+(?:beneficiary\s+)?(?P<party>.+?)\.?(?:\s*UTR\b|\Z))?',{}),
  ('KOTAK_EMI_DR','KOTAK','DEBIT','BANK',
   r'INR\s*'+AMT+r'\s+is\s+debited\s+from\s+Kotak\s+Bank\s+A/c\s+[xX]*'+ACC+r'\s+towards\s+(?P<party>.{1,60})',{}),
  ('KOTAK_EMI_DR2','KOTAK','DEBIT','BANK',

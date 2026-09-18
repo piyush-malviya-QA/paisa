@@ -398,11 +398,24 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
         dao.addAnchor(ManualAnchor(accountId = a.id, ts = System.currentTimeMillis(), balance = value))
     }
 
+    /**
+     * The user settling a review row themselves.
+     *
+     * A transfer still waiting on its bank becomes MANUALLY_POSTED, not POSTED:
+     * POSTED promises the UTR it was confirmed by, and an initiation message has
+     * none. Leaving it ORDINARY would be worse - a completion notice arriving later
+     * would find nothing pending and could record the debit a second time.
+     */
     fun resolve(t: Txn, accountId: String, kind: String, amount: Double) =
         viewModelScope.launch(Dispatchers.IO) {
+            val status =
+                if (t.status == STATUS_AWAITING_CONFIRMATION) STATUS_MANUALLY_POSTED
+                else if (t.status == STATUS_UNMATCHED_CONFIRMATION) STATUS_ORDINARY
+                else t.status
             dao.updateTxn(t.copy(
                 accountId = accountId, kind = kind, amount = amount,
-                needsReview = false, confidence = 1.0, ruleId = t.ruleId ?: "USER"
+                needsReview = false, confidence = 1.0, ruleId = t.ruleId ?: "USER",
+                status = status, transferRef = if (status == STATUS_MANUALLY_POSTED) null else t.transferRef
             ))
             dao.addLearned(Learned(
                 senderTag = t.sender, signature = Signature.of(t.body),
