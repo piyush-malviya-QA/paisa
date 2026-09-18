@@ -41,7 +41,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import dev.piyush.paisa.data.*
-import dev.piyush.paisa.parse.Parser
 import dev.piyush.paisa.security.AppLock
 import java.text.SimpleDateFormat
 import java.util.*
@@ -77,7 +76,14 @@ fun ReviewScreen(vm: Vm, ui: UiState) {
 
 @Composable
 fun ReviewCard(t: Txn, vm: Vm, ui: UiState) {
-    var acc by remember { mutableStateOf(t.accountId ?: ui.allAccounts.firstOrNull()?.id) }
+    // Never default to an arbitrary account when the parser couldn't work one out -
+    // that used to preselect ui.allAccounts.firstOrNull(), which silently attached
+    // an unidentified card spend to whichever account happened to be first (a bank
+    // account, or an unrelated card), inflating that account's balance the moment
+    // Save was tapped without the picker being touched. Leaving it unset forces a
+    // deliberate choice: Save stays disabled (see `enabled = acc != null` below)
+    // until the user actually picks the right account.
+    var acc by remember { mutableStateOf(t.accountId) }
     var kind by remember { mutableStateOf(if (t.kind == "UNKNOWN") "DEBIT" else t.kind) }
     var amt by remember {
         mutableStateOf(t.amount?.let { String.format(Locale.ENGLISH, "%.2f", it) } ?: "")

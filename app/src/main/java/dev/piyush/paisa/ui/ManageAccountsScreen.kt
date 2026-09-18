@@ -23,7 +23,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.piyush.paisa.data.*
-import dev.piyush.paisa.parse.Parser
+import dev.piyush.paisa.parse.BankSenders
 
 /**
  * Account management, split out of Setup so that screen doesn't have to scroll
@@ -391,7 +391,7 @@ fun AddAccountDialog(ui: UiState, onDismiss: () -> Unit, onAdd: AddArgs.() -> Un
                     state = bankScroll,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(Parser.knownBanks) { b ->
+                    items(BankSenders.knownBanks) { b ->
                         FilterChip(bankUp == b, { bank = b }, { Text(b) })
                     }
                 }

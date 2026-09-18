@@ -1,6 +1,7 @@
 package dev.piyush.paisa
 
-import dev.piyush.paisa.parse.Parser
+import dev.piyush.paisa.parse.BankParser
+import dev.piyush.paisa.parse.CardParser
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -11,7 +12,7 @@ import org.junit.Test
 class AccountIdTest {
 
     private fun idOf(sender: String, body: String): String? {
-        val p = Parser.parse(sender, body) ?: return null
+        val p = CardParser.parse(sender, body) ?: BankParser.parse(sender, body) ?: return null
         val l4 = p.last4 ?: return null
         return "${p.bank}:$l4"
     }

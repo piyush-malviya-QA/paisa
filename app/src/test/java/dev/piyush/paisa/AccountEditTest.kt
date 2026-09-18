@@ -1,7 +1,7 @@
 package dev.piyush.paisa
 
 import dev.piyush.paisa.data.*
-import dev.piyush.paisa.parse.Parser
+import dev.piyush.paisa.parse.BankSenders
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -59,7 +59,7 @@ class AccountEditTest {
 
     @Test
     fun theBankPickerOffersEveryBankTheParserKnows() {
-        val banks = Parser.knownBanks
+        val banks = BankSenders.knownBanks
         assertTrue("HDFC missing", "HDFC" in banks)
         assertTrue("SBI missing", "SBI" in banks)
         assertEquals("list should be de-duplicated", banks.size, banks.distinct().size)
