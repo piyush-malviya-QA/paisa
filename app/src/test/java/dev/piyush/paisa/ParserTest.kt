@@ -160,6 +160,33 @@ class ParserTest {
     }
 
     @Test
+    fun hdfcCreditCardTxnWordingWithUpiRefIsRead() {
+        // A newer HDFC wording: "Txn Rs.X On HDFC Bank Card N At <party> by
+        // UPI <ref> On <date>", instead of "Spent Rs.X On HDFC Bank Card N".
+        val p = parse("VM-HDFCBK-S",
+            "Txn Rs.871.00\nOn HDFC Bank Card 9166\nAt 1mgtechnologies@ptybl \nby UPI 233867284282\nOn 17-09\n" +
+            "Not You?\nCall 18002586161/SMS BLOCK CC 9166 to 7308080808")!!
+        assertEquals("HDFC_CC_TXN", p.ruleId)
+        assertEquals(Kind.CARD_SPEND, p.kind)
+        assertEquals("9166", p.last4)
+        assertEquals(871.00, p.amount!!, 0.001)
+        assertEquals("1mgtechnologies@ptybl", p.party)
+    }
+
+    @Test
+    fun hdfcCreditCardTxnWordingWithoutUpiRefIsRead() {
+        // Same wording, but a plain POS spend with no "by UPI <ref>" clause.
+        val p = parse("VM-HDFCBK-S",
+            "Txn Rs.500.00 On HDFC Bank Card 9166 At Some Merchant Store On 18-09 " +
+            "Not You? Call 18002586161/SMS BLOCK CC 9166 to 7308080808")!!
+        assertEquals("HDFC_CC_TXN", p.ruleId)
+        assertEquals(Kind.CARD_SPEND, p.kind)
+        assertEquals("9166", p.last4)
+        assertEquals(500.00, p.amount!!, 0.001)
+        assertEquals("Some Merchant Store", p.party)
+    }
+
+    @Test
     fun genericFallbackCatchesAnUnseenFormat() {
         // Wording no rule has ever seen. The app must still get it right.
         val p = parse("VM-KOTAKB-S",

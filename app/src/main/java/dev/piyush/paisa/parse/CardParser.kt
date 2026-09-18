@@ -20,6 +20,7 @@ object CardParser {
     private val rules: List<Rule> = listOf(
         Rule("HDFC_CC_SPEND", "HDFC", Kind.CARD_SPEND, AcctType.CARD, rx("""Spent\s+Rs\.?\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)\s+(?:On|From)\s+HDFC\s+Bank\s+Card\s+[xX]*(?<acc>\d{4,})\s+At\s+(?<party>.+?)\s+On\s"""), require = rx("""BLOCK\s+CC""")),
         Rule("HDFC_CC_SPEND2", "HDFC", Kind.CARD_SPEND, AcctType.CARD, rx("""Rs\.?\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)\s+spent\s+on\s+HDFC\s+Bank\s+Card\s+[xX]*(?<acc>\d{4,})\s+at\s+(?<party>.+?)\s+on\s"""), require = rx("""BLOCK\s+CC""")),
+        Rule("HDFC_CC_TXN", "HDFC", Kind.CARD_SPEND, AcctType.CARD, rx("""Txn\s+Rs\.?\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)\s+On\s+HDFC\s+Bank\s+Card\s+[xX]*(?<acc>\d{4,})\s+At\s+(?<party>.+?)\s+(?:by\s+UPI\s+\S+\s+)?On\s+\d"""), require = rx("""BLOCK\s+CC""")),
         Rule("HDFC_CC_PAY1", "HDFC", Kind.CARD_PAYMENT, AcctType.CARD, rx("""PAYMENT\s+OF\s+Rs\.?\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)\s+RECEIVED\s+TOWARDS\s+YOUR\s+CREDIT\s+CARD\s+ENDING\s+WITH\s+(?<acc>\d{4,})"""), avl = avlLimit),
         Rule("HDFC_CC_PAY2", "HDFC", Kind.CARD_PAYMENT, AcctType.CARD, rx("""Payment\s+of\s+Rs\.?\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)\s+was\s+credited\s+to\s+your\s+card\s+ending\s+(?<acc>\d{4,})""")),
         Rule("HDFC_CC_PAY3", "HDFC", Kind.CARD_PAYMENT, AcctType.CARD, rx("""Online\s+Payment\s+of\s+Rs\.?\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)\s+vide\s+Ref#\s*\S+\s+was\s+credited\s+to\s+your\s+card\s+ending\s+(?<acc>\d{4,})""")),

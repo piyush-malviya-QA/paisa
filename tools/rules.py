@@ -160,6 +160,12 @@ CARD_RULES = [
  ('HDFC_CC_SPEND2','HDFC','CARD_SPEND','CARD',
   r'Rs\.?\s*'+AMT+r'\s+spent\s+on\s+HDFC\s+Bank\s+Card\s+[xX]*'+ACC+r'\s+at\s+(?P<party>.+?)\s+on\s',
   {'require':r'BLOCK\s+CC'}),
+ # "Txn Rs.871.00 On HDFC Bank Card 9166 At 1mgtechnologies@ptybl by UPI
+ # 233867284282 On 17-09" - the "by UPI <ref>" clause is optional so this
+ # also reads a non-UPI POS spend in the same wording.
+ ('HDFC_CC_TXN','HDFC','CARD_SPEND','CARD',
+  r'Txn\s+Rs\.?\s*'+AMT+r'\s+On\s+HDFC\s+Bank\s+Card\s+[xX]*'+ACC+r'\s+At\s+(?P<party>.+?)\s+(?:by\s+UPI\s+\S+\s+)?On\s+\d',
+  {'require':r'BLOCK\s+CC'}),
  ('HDFC_CC_PAY1','HDFC','CARD_PAYMENT','CARD',
   r'PAYMENT\s+OF\s+Rs\.?\s*'+AMT+r'\s+RECEIVED\s+TOWARDS\s+YOUR\s+CREDIT\s+CARD\s+ENDING\s+WITH\s+'+ACC,
   {'avl':AVL_LIMIT}),
