@@ -202,39 +202,101 @@ fun HeroBalance(ui: UiState) {
     }
 }
 
-/** What's owed on credit cards, kept separate from the bank total above. */
+/**
+ * What's owed on credit cards, kept separate from the bank total above. Laid
+ * out the same way [HeroBalance] lists bank accounts: a total up top, then
+ * every card broken out below with its own outstanding and credit limit,
+ * rather than one number hiding how it splits across cards.
+ */
 @Composable
 fun CardOutstandingCard(ui: UiState) {
     val cs = MaterialTheme.colorScheme
+    val m = moneyColors
     Surface(
         Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
         color = cs.surfaceContainerLow
     ) {
-        Row(
-            Modifier.padding(16.dp).fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(Icons.Default.CreditCard, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.CreditCard, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Card outstanding",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = cs.onSurfaceVariant
+                    )
+                    Text(
+                        "Across ${ui.cards.size} " + if (ui.cards.size == 1) "card" else "cards",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant
+                    )
+                }
                 Text(
-                    "Card outstanding",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = cs.onSurfaceVariant
-                )
-                Text(
-                    "Across ${ui.cards.size} " + if (ui.cards.size == 1) "card" else "cards",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = cs.onSurfaceVariant
+                    maskedMoney(ui.totalCardOutstanding),
+                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.SemiBold,
+                    color = cs.onSurface
                 )
             }
-            Text(
-                maskedMoney(ui.totalCardOutstanding),
-                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                fontWeight = FontWeight.SemiBold,
-                color = cs.onSurface
+
+            HorizontalDivider(
+                Modifier.padding(vertical = 14.dp),
+                color = cs.outlineVariant
             )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ui.cards.forEach { row ->
+                    val a = row.account
+                    val s = row.snap
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Monogram(
+                            name = a.bank,
+                            tint = m.negative,
+                            container = m.negativeContainer,
+                            size = 32.dp
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                a.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "•••• ${a.last4}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                maskedMoney(s.balance),
+                                style = MaterialTheme.typography.titleSmall
+                                    .copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                            Text(
+                                when {
+                                    a.creditLimit != null -> "of ${maskedMoney(a.creditLimit)}"
+                                    s.status == BalStatus.ESTIMATED -> "estimated"
+                                    s.status == BalStatus.NEEDS_BALANCE -> "needs balance"
+                                    else -> "limit unknown"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cs.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
