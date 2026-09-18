@@ -62,6 +62,23 @@ AVL_LIMIT = r'(?:Avl|Available)\.?\s*(?:Limit|Lmt|LIMIT)\s*(?:IS)?[:\s]*(?:INR|R
 # covers money moving in a bank account (including a debit card or FASTag tied
 # to one), CARD_RULES covers a credit card's own balance. A rule's 'acct'
 # ('BANK'/'FASTAG' vs 'CARD') is what decides which list it lives in.
+
+def spend_pair(id_base, bank, kind, acct, card_words, block_word, extra=None):
+    """Two rule tuples for the word-order pair HDFC uses for both its debit- and
+    credit-card spend alerts: 'Spent Rs.X (On|From) <card_words> N At Y On <date>'
+    and 'Rs.X spent on <card_words> N at Y on <date>'. id_base gets '2' appended
+    for the second form; only the BLOCK CC/DC marker tells debit and credit apart."""
+    ex = dict(extra or {})
+    ex['require'] = r'BLOCK\s+' + block_word
+    return [
+        (id_base, bank, kind, acct,
+         r'Spent\s+Rs\.?\s*'+AMT+r'\s+(?:On|From)\s+'+card_words+r'\s+[xX]*'+ACC+r'\s+At\s+(?P<party>.+?)\s+On\s',
+         dict(ex)),
+        (id_base + '2', bank, kind, acct,
+         r'Rs\.?\s*'+AMT+r'\s+spent\s+on\s+'+card_words+r'\s+[xX]*'+ACC+r'\s+at\s+(?P<party>.+?)\s+on\s',
+         dict(ex)),
+    ]
+
 BANK_RULES = [
  # ---------------------------------------------------------------- HDFC bank
  ('HDFC_UPI_OUT','HDFC','DEBIT','BANK',
@@ -87,12 +104,8 @@ BANK_RULES = [
  ('HDFC_DC_ATM2','HDFC','DEBIT','BANK',
   r'Withdrawn\s+Rs\.?\s*'+AMT+r'\s+From\s+HDFC\s+Bank\s+Card\s+[xX]*'+ACC+r'\s+At\s+(?P<party>.+?)\s+On\s',
   {'require':r'BLOCK\s+DC','bal':BAL_PLAIN,'via_card':True}),
- ('HDFC_DC_SPEND','HDFC','DEBIT','BANK',
-  r'Spent\s+Rs\.?\s*'+AMT+r'\s+(?:On|From)\s+HDFC\s+Bank\s+Card\s+[xX]*'+ACC+r'\s+At\s+(?P<party>.+?)\s+On\s',
-  {'require':r'BLOCK\s+DC','bal':BAL_PLAIN,'via_card':True}),
- ('HDFC_DC_SPEND2','HDFC','DEBIT','BANK',
-  r'Rs\.?\s*'+AMT+r'\s+spent\s+on\s+HDFC\s+Bank\s+Card\s+[xX]*'+ACC+r'\s+at\s+(?P<party>.+?)\s+on\s',
-  {'require':r'BLOCK\s+DC','bal':BAL_PLAIN,'via_card':True}),
+ *spend_pair('HDFC_DC_SPEND', 'HDFC', 'DEBIT', 'BANK',
+             r'HDFC\s+Bank\s+Card', 'DC', {'bal': BAL_PLAIN, 'via_card': True}),
 
  # ---------------------------------------------------------------- Kotak
  ('KOTAK_UPI_OUT','KOTAK','DEBIT','BANK',
@@ -154,12 +167,8 @@ BANK_RULES = [
 
 CARD_RULES = [
  # HDFC credit card. "BLOCK CC" is the marker.
- ('HDFC_CC_SPEND','HDFC','CARD_SPEND','CARD',
-  r'Spent\s+Rs\.?\s*'+AMT+r'\s+(?:On|From)\s+HDFC\s+Bank\s+Card\s+[xX]*'+ACC+r'\s+At\s+(?P<party>.+?)\s+On\s',
-  {'require':r'BLOCK\s+CC'}),
- ('HDFC_CC_SPEND2','HDFC','CARD_SPEND','CARD',
-  r'Rs\.?\s*'+AMT+r'\s+spent\s+on\s+HDFC\s+Bank\s+Card\s+[xX]*'+ACC+r'\s+at\s+(?P<party>.+?)\s+on\s',
-  {'require':r'BLOCK\s+CC'}),
+ *spend_pair('HDFC_CC_SPEND', 'HDFC', 'CARD_SPEND', 'CARD',
+             r'HDFC\s+Bank\s+Card', 'CC'),
  # "Txn Rs.871.00 On HDFC Bank Card 9166 At 1mgtechnologies@ptybl by UPI
  # 233867284282 On 17-09" - the "by UPI <ref>" clause is optional so this
  # also reads a non-UPI POS spend in the same wording.
