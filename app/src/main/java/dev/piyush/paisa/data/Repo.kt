@@ -3,9 +3,11 @@ package dev.piyush.paisa.data
 import android.content.Context
 import android.net.Uri
 import dev.piyush.paisa.parse.AcctType
+import dev.piyush.paisa.parse.BankParser
+import dev.piyush.paisa.parse.BankSenders
+import dev.piyush.paisa.parse.CardParser
 import dev.piyush.paisa.parse.Kind
 import dev.piyush.paisa.parse.Parsed
-import dev.piyush.paisa.parse.Parser
 
 const val KEY_CUTOFF = "cutoffTs"
 
@@ -47,6 +49,16 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
         val l4 = p.last4 ?: return null
         return accountId(p.bank, l4)
     }
+
+    /**
+     * Runs a message through both parsers. CardParser goes first: it only
+     * answers for a message it recognises as a credit card's own SMS and
+     * returns null otherwise. BankParser is the catch-all - for any message
+     * from a known bank that isn't noise it always returns something, so
+     * this returns null only when neither parser wants the message at all.
+     */
+    private fun parseSms(sender: String, body: String): Parsed? =
+        CardParser.parse(sender, body) ?: BankParser.parse(sender, body)
 
     private fun typeOf(p: Parsed): String = when (p.acctType) {
         AcctType.CARD -> TYPE_CARD
@@ -151,7 +163,7 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
                 val ts = c.getLong(iDate)
                 val body = c.getString(iBody) ?: continue
                 if (ts > newest) newest = ts
-                val p = Parser.parse(sender, body) ?: continue
+                val p = parseSms(sender, body) ?: continue
                 val accId = accountIdOf(p) ?: continue
                 if (accId in known || accId in deleted) continue
                 val type = typeOf(p)
@@ -229,7 +241,7 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
      * invisible — only guessed at.
      */
     suspend fun ingest(sender: String, ts: Long, body: String): Int {
-        val bank = Parser.bankOf(sender)
+        val bank = BankSenders.bankOf(sender)
         var outcome: String
         var result = 0
         if (bank == null) {
@@ -274,7 +286,7 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
         if (dao.isIgnored(sender, Signature.of(body)))
             return 0 to "matches a message type you marked as not a transaction"
 
-        val p = Parser.parse(sender, body)
+        val p = parseSms(sender, body)
             ?: return 0 to "not a transaction (promotion, OTP or notice)"
 
         val hash = sha256(body)

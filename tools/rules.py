@@ -57,7 +57,12 @@ AVL_LIMIT = r'(?:Avl|Available)\.?\s*(?:Limit|Lmt|LIMIT)\s*(?:IS)?[:\s]*(?:INR|R
 
 # id, bank, kind, acct, pattern, extras
 # Every pattern uses NAMED groups only. Group order can never break a rule again.
-RULES = [
+#
+# Split in two, matching the two separate engines this generates: BANK_RULES
+# covers money moving in a bank account (including a debit card or FASTag tied
+# to one), CARD_RULES covers a credit card's own balance. A rule's 'acct'
+# ('BANK'/'FASTAG' vs 'CARD') is what decides which list it lives in.
+BANK_RULES = [
  # ---------------------------------------------------------------- HDFC bank
  ('HDFC_UPI_OUT','HDFC','DEBIT','BANK',
   r'Sent\s+Rs\.?\s*'+AMT+r'\s+From\s+HDFC\s+Bank\s+A/C\s+[*xX]*'+ACC+r'\s+To\s+(?P<party>.+?)\s+On\s+\d',{}),
@@ -88,24 +93,6 @@ RULES = [
  ('HDFC_DC_SPEND2','HDFC','DEBIT','BANK',
   r'Rs\.?\s*'+AMT+r'\s+spent\s+on\s+HDFC\s+Bank\s+Card\s+[xX]*'+ACC+r'\s+at\s+(?P<party>.+?)\s+on\s',
   {'require':r'BLOCK\s+DC','bal':BAL_PLAIN,'via_card':True}),
- # HDFC credit card. "BLOCK CC" is the marker.
- ('HDFC_CC_SPEND','HDFC','CARD_SPEND','CARD',
-  r'Spent\s+Rs\.?\s*'+AMT+r'\s+(?:On|From)\s+HDFC\s+Bank\s+Card\s+[xX]*'+ACC+r'\s+At\s+(?P<party>.+?)\s+On\s',
-  {'require':r'BLOCK\s+CC'}),
- ('HDFC_CC_SPEND2','HDFC','CARD_SPEND','CARD',
-  r'Rs\.?\s*'+AMT+r'\s+spent\s+on\s+HDFC\s+Bank\s+Card\s+[xX]*'+ACC+r'\s+at\s+(?P<party>.+?)\s+on\s',
-  {'require':r'BLOCK\s+CC'}),
- ('HDFC_CC_PAY1','HDFC','CARD_PAYMENT','CARD',
-  r'PAYMENT\s+OF\s+Rs\.?\s*'+AMT+r'\s+RECEIVED\s+TOWARDS\s+YOUR\s+CREDIT\s+CARD\s+ENDING\s+WITH\s+'+ACC,
-  {'avl':AVL_LIMIT}),
- ('HDFC_CC_PAY2','HDFC','CARD_PAYMENT','CARD',
-  r'Payment\s+of\s+Rs\.?\s*'+AMT+r'\s+was\s+credited\s+to\s+your\s+card\s+ending\s+'+ACC,{}),
- ('HDFC_CC_PAY3','HDFC','CARD_PAYMENT','CARD',
-  r'Online\s+Payment\s+of\s+Rs\.?\s*'+AMT+r'\s+vide\s+Ref#\s*\S+\s+was\s+credited\s+to\s+your\s+card\s+ending\s+'+ACC,{}),
- ('HDFC_CC_DUE','HDFC','CARD_STATEMENT','CARD',
-  r'Amt\s+Due:\s*Rs\.?\s*'+AMT+r'\s+on\s+HDFC\s+Bank\s+Credit\s+Card\s+[xX]*'+ACC,{}),
- ('HDFC_CC_STMT','HDFC','CARD_STATEMENT','CARD',
-  r'HDFC\s+Bank\s+Credit\s+Card\s+[xX]*'+ACC+r'\s+Statement:\s*Total\s+due(?:\s+amt)?:\s*Rs\.?\s*'+AMT,{}),
 
  # ---------------------------------------------------------------- Kotak
  ('KOTAK_UPI_OUT','KOTAK','DEBIT','BANK',
@@ -149,6 +136,43 @@ RULES = [
   r'A/?C\s+[xX]*'+ACC+r'\s+Credited\s+INR\s*'+AMT,{'bal':BAL_AVL}),
 
  # ---------------------------------------------------------------- ICICI
+ ('ICICI_DR','ICICI','DEBIT','BANK',
+  r'(?:Acct|A/c|Account)\s+[xX]*'+ACC+r'\s+debited\s+(?:with|for)\s+(?:INR|Rs)\.?\s*'+AMT,{'bal':BAL_AVL}),
+ ('ICICI_CR','ICICI','CREDIT','BANK',
+  r'(?:Acct|A/c|Account)\s+[xX]*'+ACC+r'\s+credited\s+with\s+(?:INR|Rs)\.?\s*'+AMT,{'bal':BAL_AVL}),
+ ('ICICI_FASTAG','ICICI','DEBIT','FASTAG',
+  r'Rs\.?\s*'+AMT+r'\s+paid\s+at\s+(?P<party>.+?)\s+for\s+\w+\s+on\s.*?ICICI\s+Bank\s+FASTag',
+  {'bal':BAL_PLAIN,'fastag':True}),
+# ---- late-found formats
+ ('KOTAK_DC_SPEND2','KOTAK','DEBIT','BANK',
+  r"You've\s+spent\s+Rs\.?\s*"+AMT+r'\s+thru\s+Kotak\s+Bank\s+Debit\s+Card\s+[xX]*'+ACC+r'\s+at\s+(?P<party>.+?)\s+on\s',
+  {'bal':BAL_AVL,'via_card':True}),
+ ('HDFC_CHQ_DR','HDFC','DEBIT','BANK',
+  r'Received\s+Chq#\s*\S+\s+of\s+INR\s*'+AMT+r'\s+for\s+payment.*?Paid\s+from\s+your\s+HDFC\s+Bank\s+A/c\s+[xX]*'+ACC,
+  {'bal':BAL_AVL}),
+]
+
+CARD_RULES = [
+ # HDFC credit card. "BLOCK CC" is the marker.
+ ('HDFC_CC_SPEND','HDFC','CARD_SPEND','CARD',
+  r'Spent\s+Rs\.?\s*'+AMT+r'\s+(?:On|From)\s+HDFC\s+Bank\s+Card\s+[xX]*'+ACC+r'\s+At\s+(?P<party>.+?)\s+On\s',
+  {'require':r'BLOCK\s+CC'}),
+ ('HDFC_CC_SPEND2','HDFC','CARD_SPEND','CARD',
+  r'Rs\.?\s*'+AMT+r'\s+spent\s+on\s+HDFC\s+Bank\s+Card\s+[xX]*'+ACC+r'\s+at\s+(?P<party>.+?)\s+on\s',
+  {'require':r'BLOCK\s+CC'}),
+ ('HDFC_CC_PAY1','HDFC','CARD_PAYMENT','CARD',
+  r'PAYMENT\s+OF\s+Rs\.?\s*'+AMT+r'\s+RECEIVED\s+TOWARDS\s+YOUR\s+CREDIT\s+CARD\s+ENDING\s+WITH\s+'+ACC,
+  {'avl':AVL_LIMIT}),
+ ('HDFC_CC_PAY2','HDFC','CARD_PAYMENT','CARD',
+  r'Payment\s+of\s+Rs\.?\s*'+AMT+r'\s+was\s+credited\s+to\s+your\s+card\s+ending\s+'+ACC,{}),
+ ('HDFC_CC_PAY3','HDFC','CARD_PAYMENT','CARD',
+  r'Online\s+Payment\s+of\s+Rs\.?\s*'+AMT+r'\s+vide\s+Ref#\s*\S+\s+was\s+credited\s+to\s+your\s+card\s+ending\s+'+ACC,{}),
+ ('HDFC_CC_DUE','HDFC','CARD_STATEMENT','CARD',
+  r'Amt\s+Due:\s*Rs\.?\s*'+AMT+r'\s+on\s+HDFC\s+Bank\s+Credit\s+Card\s+[xX]*'+ACC,{}),
+ ('HDFC_CC_STMT','HDFC','CARD_STATEMENT','CARD',
+  r'HDFC\s+Bank\s+Credit\s+Card\s+[xX]*'+ACC+r'\s+Statement:\s*Total\s+due(?:\s+amt)?:\s*Rs\.?\s*'+AMT,{}),
+
+ # ---------------------------------------------------------------- ICICI
  ('ICICI_CC_SPEND1','ICICI','CARD_SPEND','CARD',
   r'(?P<cur>INR|USD|Rs\.?)\s*'+AMT+r'\s+spent\s+using\s+ICICI\s+Bank\s+Card\s+[xX]*'+ACC+r'\s+on\s+\S+\s+on\s+(?P<party>.+?)\.',
   {'avl':AVL_LIMIT}),
@@ -161,25 +185,12 @@ RULES = [
   r'(?:Reversal\s+of\s+)?Rs\.?\s*'+AMT+r'\s+(?:cashback\s+)?credited\s+to\s+ICICI\s+Bank\s+Credit\s+Card\s+[xX]*'+ACC,{}),
  ('ICICI_CC_STMT','ICICI','CARD_STATEMENT','CARD',
   r'ICICI\s+Bank\s+Credit\s+Card\s+[xX]*'+ACC+r'\s+Statement.*?Total\s+of\s+Rs\.?\s*'+AMT,{}),
- ('ICICI_DR','ICICI','DEBIT','BANK',
-  r'(?:Acct|A/c|Account)\s+[xX]*'+ACC+r'\s+debited\s+(?:with|for)\s+(?:INR|Rs)\.?\s*'+AMT,{'bal':BAL_AVL}),
- ('ICICI_CR','ICICI','CREDIT','BANK',
-  r'(?:Acct|A/c|Account)\s+[xX]*'+ACC+r'\s+credited\s+with\s+(?:INR|Rs)\.?\s*'+AMT,{'bal':BAL_AVL}),
- ('ICICI_FASTAG','ICICI','DEBIT','FASTAG',
-  r'Rs\.?\s*'+AMT+r'\s+paid\s+at\s+(?P<party>.+?)\s+for\s+\w+\s+on\s.*?ICICI\s+Bank\s+FASTag',
-  {'bal':BAL_PLAIN,'fastag':True}),
-# ---- reversals and late-found formats
+# ---- reversals
  ('ICICI_CC_REVERSED','ICICI','CARD_REFUND','CARD',
   r'transaction\s+of\s+(?P<cur>INR|USD|Rs\.?)\s*'+AMT+r'\s+on\s+ICICI\s+Bank\s+Credit\s+Card\s+[xX]*'+ACC+r'\s+at\s+(?P<party>.+?)\s+dated.*?has\s+been\s+reversed',
   {'avl':AVL_LIMIT}),
  ('HDFC_CC_REVERSED','HDFC','CARD_REFUND','CARD',
   r'Transaction\s+Reversed!\s*On\s+HDFC\s+Bank\s+CREDIT\s+Card\s+[xX]*'+ACC+r'\s+Amt:\s*Rs\.?\s*'+AMT+r'\s+By\s+(?P<party>.+?)\s+On\s',{}),
- ('KOTAK_DC_SPEND2','KOTAK','DEBIT','BANK',
-  r"You've\s+spent\s+Rs\.?\s*"+AMT+r'\s+thru\s+Kotak\s+Bank\s+Debit\s+Card\s+[xX]*'+ACC+r'\s+at\s+(?P<party>.+?)\s+on\s',
-  {'bal':BAL_AVL,'via_card':True}),
- ('HDFC_CHQ_DR','HDFC','DEBIT','BANK',
-  r'Received\s+Chq#\s*\S+\s+of\s+INR\s*'+AMT+r'\s+for\s+payment.*?Paid\s+from\s+your\s+HDFC\s+Bank\s+A/c\s+[xX]*'+ACC,
-  {'bal':BAL_AVL}),
 ]
 
 # ---------------------------------------------------------------- generic fallback
@@ -190,23 +201,3 @@ G_CREDIT = r'\b(credited|credit|received|deposited|refund|reversal)\b'
 G_AMOUNT = r'(?:INR|Rs|USD)\.?\s*(?P<amt>\d[\d,]*(?:\.\d{1,2})?)'
 G_ACCOUNT = r'(?:A/[Cc]|AC|a/c|Acct|Account|Card|card)\s*(?:No\.?|ending(?:\s+with)?)?\s*[*xX#]{1,}\s*(?P<acc>\d{4,})'
 G_CARD_HINT = r'credit\s*card|BLOCK\s+CC'
-
-# A bank's reply to a balance enquiry. Used only inside the reply window, so it can
-# afford to be broad: we already know we asked this bank for a balance.
-# Tried first: the number must carry a currency word. This is what stops the
-# account digits in "Avl Bal in your A/c XX2222 is Rs 4,120.50" being read as 68.
-BAL_REPLY_CUR = (r'(?:Avl|Available|Clear|Closing|Current|Total)?\s*'
-                 r'(?:Bal|Balance|BALANCE)\b.{0,40}?(?:INR|Rs)\.?\s*'
-                 r'(?P<bal>-?\d[\d,]*(?:\.\d{1,2})?)')
-# Fallback for banks that print a bare number, such as "Avl bal 2010.22".
-BAL_REPLY = (r'(?:Avl|Available|Clear|Closing|Current|Total)?\s*'
-             r'(?:Bal|Balance|BALANCE)\.?\s*'
-             r'[^0-9\-]{0,18}(?P<bal>-?\d[\d,]*(?:\.\d{1,2})?)')
-
-# ---------------------------------------------------------------- balance reply
-OTP_GUARD = r'\bOTP\b|do not share'
-BAL_STRONG_KEYS = (r'(avl\.?\s*bal|available\s*bal|closing\s*bal|current\s*bal'
-                   r'|clear\s*bal|total\s*bal|a/?c\s*bal)')
-BAL_ANY_KEY = r'\bbal(?:ance)?\b'
-BAL_CUR_NUM = r'(?:INR|Rs)\.?\s*(?P<bal>-?\d[\d,]*(?:\.\d{1,2})?)'
-BAL_BARE_NUM = r'(?<![xX*\d])(?P<bal>-?\d[\d,]*\.\d{1,2})'

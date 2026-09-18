@@ -10,11 +10,12 @@ import java.util.Locale
  * This turns any of them into one [Payee] with a stable [Payee.key], so totals
  * can be added up without spending categories.
  *
- * It also recovers a payee the parser never captured. Only 27 of the 48 rules in
- * Parser.kt have a (?<party>) group, so UCO, SBI credits and plain ICICI bank
- * rows arrive with party = null. The full message is always stored in Txn.body,
- * so the name can still be read out of it later. Nothing here writes to the
- * database: the schema is left alone and the recovery runs at read time.
+ * It also recovers a payee the parser never captured. Only 27 of the 48 rules
+ * across BankParser.kt and CardParser.kt have a (?<party>) group, so UCO, SBI
+ * credits and plain ICICI bank rows arrive with party = null. The full message
+ * is always stored in Txn.body, so the name can still be read out of it later.
+ * Nothing here writes to the database: the schema is left alone and the
+ * recovery runs at read time.
  */
 
 enum class PayeeKind {
