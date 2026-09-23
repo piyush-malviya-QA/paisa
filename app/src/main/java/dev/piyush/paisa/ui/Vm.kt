@@ -66,9 +66,20 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
     val budgets = dao.budgets().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val ignoreRules = dao.ignoreRules().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    // The last successfully built screen state. Falling back to it (rather than
+    // propagating) on a build failure below is what keeps one bad row from
+    // taking down the whole app - this flow re-runs on every account, balance
+    // and transaction change, more often than anything else in the process.
+    private var lastGoodUi = UiState()
+
     val ui: StateFlow<UiState> =
         combine(dao.accounts(), dao.allAsc(), dao.anchors(), dao.budgets()) { accs, txns, anchors, budgets ->
-            build(accs, txns, anchors, budgets)
+            try {
+                build(accs, txns, anchors, budgets).also { lastGoodUi = it }
+            } catch (e: Exception) {
+                android.util.Log.w("PaisaVm", "build failed, keeping last known state", e)
+                lastGoodUi
+            }
         }.flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.Eagerly, UiState())
 

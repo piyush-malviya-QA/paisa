@@ -22,6 +22,9 @@ class WidgetTickReceiver : BroadcastReceiver() {
             try {
                 refreshBalanceWidget(context)
                 AccountsWidgetProvider.notifyDataChanged(context)
+            } catch (e: Throwable) {
+                // Never let a bad re-mask tick kill the receiver.
+                android.util.Log.w("PaisaWidget", "re-mask tick failed", e)
             } finally {
                 pending.finish()
             }
