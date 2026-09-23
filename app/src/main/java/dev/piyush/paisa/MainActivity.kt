@@ -98,6 +98,11 @@ fun App() {
         // once, then catch each new message. Balances the inbox never states
         // are typed in by hand instead of the app asking the bank for them.
         PermissionGate {
+            // The system permission dialog backgrounds this Activity like any
+            // other hand-off - announce it, or a zero-second relock grace locks
+            // the app while the dialog is still up and the launcher that would
+            // receive its result gets torn down with it.
+            AppLock.expectHandoff()
             launcher.launch(
                 arrayOf(
                     Manifest.permission.READ_SMS,
@@ -301,7 +306,11 @@ fun rememberNotificationPermissionRequest(): NotifPermRequest {
                     ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) !=
                     PackageManager.PERMISSION_GRANTED
             if (!need) proceed()
-            else { pending = proceed; launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+            else {
+                pending = proceed
+                AppLock.expectHandoff()
+                launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
         }
     }
 }

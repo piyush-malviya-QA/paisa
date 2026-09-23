@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import dev.piyush.paisa.data.*
+import dev.piyush.paisa.security.AppLock
 
 @Composable
 fun SetupScreen(
@@ -272,6 +273,10 @@ private fun BatteryOptimizationRow(ctx: android.content.Context) {
         subtitle = "Some phones stop apps in the background and miss a bank SMS. " +
                 "Exempt Paisa from battery optimization so it keeps listening.",
         onClick = {
+            // This settings screen backgrounds the app like any other hand-off -
+            // announce it, or a zero-second relock grace locks Paisa the moment
+            // it opens and the user comes back to the PIN screen instead of Setup.
+            AppLock.expectHandoff()
             ctx.startActivity(
                 android.content.Intent(
                     android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
