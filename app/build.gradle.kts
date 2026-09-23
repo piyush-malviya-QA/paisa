@@ -98,6 +98,15 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-process:$lifecycle")
     implementation("androidx.activity:activity-compose:1.9.2")
     implementation("androidx.biometric:biometric:1.1.0")
+    // Biometric 1.1.0 is the newest stable release, and it still asks for
+    // androidx.fragment 1.2.5. Nothing else here pulls fragment, so 1.2.5 would
+    // win - and its FragmentActivity still rejects any request code that uses
+    // the upper 16 bits. Every launcher from rememberLauncherForActivityResult
+    // draws one of exactly those, so asking for a permission threw
+    // "Can only use lower 16 bits for requestCode" and killed the app on the
+    // onboarding screen it cannot get past. Fragment 1.3.0 dropped that check;
+    // 1.8.4 is the release that matches activity 1.9.2 and this Compose BOM.
+    implementation("androidx.fragment:fragment-ktx:1.8.4")
     implementation(platform("androidx.compose:compose-bom:2024.09.03"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
