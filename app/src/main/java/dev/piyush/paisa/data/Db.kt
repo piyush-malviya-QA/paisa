@@ -100,7 +100,10 @@ data class Setting(@PrimaryKey val key: String, val value: String)
  * This is the only way to see why something did not parse, so it is kept small
  * and shown in Setup.
  */
-@Entity(tableName = "raw_log")
+@Entity(
+    tableName = "raw_log",
+    indices = [Index(value = ["sender", "body"], unique = true)]
+)
 data class RawLog(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val ts: Long,
@@ -318,7 +321,13 @@ interface PaisaDao {
     @Query("DELETE FROM anchors WHERE accountId = :acc") suspend fun deleteAnchorsFor(acc: String)
 
     // raw message log
-    @Insert suspend fun addLog(l: RawLog)
+    // IGNORE, not the default ABORT: a repeat ingest() of a message already
+    // logged (every ON_START backfill re-scans since discoverAccounts() never
+    // advances the cutoff) must silently no-op here, or the same message piles
+    // up in the log once per app foreground. The first occurrence's ts/outcome
+    // - typically the live "saved" from SmsReceiver, ahead of any backfill
+    // re-scan - is the one worth keeping.
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun addLog(l: RawLog)
     @Query("SELECT * FROM raw_log ORDER BY ts DESC LIMIT 200")
     fun logs(): Flow<List<RawLog>>
     @Query("SELECT * FROM raw_log ORDER BY ts DESC LIMIT 200")
@@ -380,7 +389,7 @@ data class AccountCount(val id: String, val n: Int)
 @Database(
     entities = [Account::class, Txn::class, ManualAnchor::class, Learned::class,
         Setting::class, RawLog::class, Subscription::class, Budget::class],
-    version = 10, exportSchema = true
+    version = 11, exportSchema = true
 )
 abstract class PaisaDb : RoomDatabase() {
     abstract fun dao(): PaisaDao
@@ -527,9 +536,29 @@ abstract class PaisaDb : RoomDatabase() {
             }
         }
 
+        /**
+         * `raw_log` had no dedup key at all, so every foreground re-running
+         * `backfill()` since app setup (the cutoff never advances) appended a
+         * fresh "already recorded" row for every message already logged. This
+         * collapses what already piled up, then the new unique index (declared
+         * on the entity) stops it happening again - the same fix `txns.smsKey`
+         * already applies to transactions.
+         */
+        /** Exposed so a test runs the statements that actually ship, not a copy of them. */
+        val MIGRATION_10_11_SQL = listOf(
+            "DELETE FROM raw_log WHERE id NOT IN (SELECT MIN(id) FROM raw_log GROUP BY sender, body)",
+            "CREATE UNIQUE INDEX IF NOT EXISTS index_raw_log_sender_body ON raw_log(sender, body)"
+        )
+
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                MIGRATION_10_11_SQL.forEach(db::execSQL)
+            }
+        }
+
         val MIGRATIONS: Array<Migration> =
             arrayOf(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
-                MIGRATION_9_10)
+                MIGRATION_9_10, MIGRATION_10_11)
 
         @Volatile private var instance: PaisaDb? = null
 
