@@ -97,6 +97,35 @@ if [ -z "$java_major" ] || [ "$java_major" -lt 17 ]; then
        export JAVA_HOME=\"/Applications/Android Studio.app/Contents/jbr/Contents/Home\""
 fi
 
+# ----------------------------------------------------------------- versioning
+
+GRADLE_FILE="app/build.gradle.kts"
+
+# A locally built, never-committed version once shadowed what git thought was
+# the latest (see tools/bump_version.sh) - refusing to run against an already
+# dirty build.gradle.kts means this script's own auto-commit below never mixes
+# with, or silently discards, some other uncommitted edit sitting there.
+if ! git diff --quiet -- "$GRADLE_FILE" || ! git diff --cached --quiet -- "$GRADLE_FILE"; then
+    fail "$GRADLE_FILE has uncommitted changes already. Commit or stash them first -
+       this script bumps and commits the version itself, and won't risk mixing
+       that with whatever's already sitting there uncommitted."
+fi
+
+say "Bumping the version"
+tools/bump_version.sh
+
+# Only tools/bump_version.sh's edit has touched $GRADLE_FILE at this point (the
+# guard above proved that), so it's always safe to discard on a failed build -
+# nothing else's work is in there to lose.
+committed=false
+cleanup() {
+    if [ "$committed" = false ]; then
+        git checkout -- "$GRADLE_FILE"
+        printf '\nrelease: reverted the version bump since the build did not finish.\n' >&2
+    fi
+}
+trap cleanup EXIT
+
 # ------------------------------------------------------------------- the build
 
 say "Running the tests"
@@ -134,8 +163,19 @@ else
     esac
 fi
 
+# --------------------------------------------------------------- commit the bump
+
+new_code="$(grep -oE 'versionCode = [0-9]+' "$GRADLE_FILE" | grep -oE '[0-9]+')"
+new_name="$(grep -oE 'versionName = "[^"]+"' "$GRADLE_FILE" | grep -oE '"[^"]+"' | tr -d '"')"
+git add "$GRADLE_FILE"
+git commit -m "Bump version to ${new_name} (${new_code})" --quiet
+committed=true
+say "Committed version bump: ${new_name} (${new_code})"
+
 say "Done"
 printf '  bundle, upload this one to Play:  %s\n' "$bundle"
 printf '  APK, for installing directly:     %s\n' "$apk"
 printf '\nTurn on Play App Signing at the first upload, so the key above stays\n'
 printf 'only an upload key and can be rotated if it ever leaks.\n'
+printf '\nThe version bump is committed locally - push it (git push) along with\n'
+printf 'whatever GitHub Release you cut from this build.\n'
