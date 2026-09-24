@@ -676,3 +676,20 @@ project's compiler.
 lock policy and the redaction. All pass. The encryption itself, the biometric
 prompt and `FLAG_SECURE` need a device, and are listed as manual checks in the
 README.
+
+## 2026-09-24 - version 2.5.1, only bank messages are logged
+
+### What changed
+| File | Change | Why |
+|---|---|---|
+| `data/Repo.kt` | `ingest()` drops a message from a non-bank sender before the log | Personal SMS never belonged in the log |
+| `ui/Vm.kt` | Manual entry with a non-bank sender says so in a snackbar | It no longer leaves a log row to point at |
+| `ui/Vm.kt` | The diagnostics file skips non-bank rows and redacts the sender | Rows kept by older versions stay on the phone |
+
+### Why
+Every SMS used to be logged, including personal texts and OTPs. Those went out in the
+diagnostics file with the words intact and the sender's phone number unredacted.
+Backfill re-reads the whole inbox on every open and the log has no dedup, so the
+same personal messages were logged again each time and pushed bank rows out of the
+200-row cap. A bank sender Paisa does not recognise yet is no longer logged; adding
+it to `BankSenders` is the fix for that case.

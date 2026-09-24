@@ -236,24 +236,24 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
      * Handles one incoming message.
      * Returns 0 ignored, 1 stored, 2 stored but needs review.
      *
-     * Every message is written to the log with what happened to it, even one from a
-     * sender we don't recognise as a bank, so nothing the app received is ever
-     * invisible — only guessed at.
+     * Every bank message is written to the log with what happened to it, so nothing
+     * the app read from a bank is ever invisible — only guessed at.
+     *
+     * A message from a sender that isn't a recognised bank is dropped before the
+     * log. Those are personal texts, OTPs and deliveries: they have no business in
+     * a file that may be shared, and since backfill re-reads the whole inbox on
+     * every open, logging them would push the bank rows out of the 200-row cap.
      */
     suspend fun ingest(sender: String, ts: Long, body: String): Int {
-        val bank = BankSenders.bankOf(sender)
+        val bank = BankSenders.bankOf(sender) ?: return 0
         var outcome: String
         var result = 0
-        if (bank == null) {
-            outcome = "unknown sender, not from a recognised bank"
-        } else {
-            try {
-                val r = classify(bank, sender, ts, body)
-                result = r.first
-                outcome = r.second
-            } catch (e: Exception) {
-                outcome = "error: ${e.message}"
-            }
+        try {
+            val r = classify(bank, sender, ts, body)
+            result = r.first
+            outcome = r.second
+        } catch (e: Exception) {
+            outcome = "error: ${e.message}"
         }
         dao.addLog(RawLog(ts = ts, sender = sender, body = body, outcome = outcome))
         // The log keeps the last 200 rows. Trimming is a NOT IN subquery over the
