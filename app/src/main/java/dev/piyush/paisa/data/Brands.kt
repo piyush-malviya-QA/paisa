@@ -5,12 +5,13 @@ import java.util.Locale
 /**
  * The colour a known service is recognised by.
  *
- * Paisa ships no logo images and fetches none. It has no INTERNET permission, and
- * asking for one to load logos would hand whoever served them the list of services
- * this user pays for — the opposite of what an app that reads bank messages should
- * do. A brand-coloured tile with the first letter of the name carries almost all
- * of the same recognition at a glance, costs nothing to ship, and borrows no one's
- * trademark.
+ * Paisa ships no logo images and fetches none. The app's only network access is
+ * UpdateChecker.kt's GitHub version check — nothing else, including this brand
+ * list, ever calls out. Fetching logos from a CDN would hand whoever served them
+ * the list of services this user pays for — the opposite of what an app that
+ * reads bank messages should do. A brand-coloured tile with the first letter of
+ * the name carries almost all of the same recognition at a glance, costs nothing
+ * to ship, and borrows no one's trademark.
  *
  * Nothing here touches Android or Compose, so it can be tested on a plain JVM.
  * [argb] is read by the UI layer and turned into a Color there.

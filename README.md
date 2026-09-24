@@ -3,8 +3,11 @@
 A personal finance tracker for Android. It reads bank SMS and works out where your
 money is. You never type a transaction.
 
-Everything stays on the phone. The app has no internet permission, the database is
-encrypted, and a fingerprint or a PIN stands in front of it.
+Almost everything stays on the phone. The app requests INTERNET access solely to
+check GitHub for new app versions (an optional, disableable setting) — no
+financial data, SMS content, transaction history, or any other data ever leaves
+the device. The database is encrypted, and a fingerprint or a PIN stands in
+front of it.
 
 ## What it does
 
@@ -122,7 +125,7 @@ adb shell run-as dev.piyush.paisa cat databases/paisa.db | head -c 16 | xxd
 
 Needs JDK 17 and the Android SDK, compile SDK 35, min SDK 26.
 
-## Release signing
+## Releasing a new version
 
 The release build is minified by R8 and signed with a real key. There is no
 fallback to the debug key: without the details below, `assembleRelease` produces
@@ -171,6 +174,31 @@ Turn on **Play App Signing** at the first upload. Google then holds the signing
 key, and this upload key can be rotated if it ever leaks. Losing the upload key
 means never updating the app on Play again, so back it up.
 
+### Publishing a direct-APK release (GitHub Releases, no Play Store)
+
+Paisa is also distributed as a signed APK attached to a GitHub Release, checked
+by `UpdateChecker.kt` on every app open. To cut one:
+
+1. Bump `versionCode` and `versionName` in `app/build.gradle.kts`, and commit.
+2. Merge that change to `main`.
+3. The `Release` GitHub Actions workflow (`.github/workflows/release.yml`) then
+   runs `tools/release.sh` with the same signing keystore as above, generates a
+   matching `latest.json`, and publishes both as a GitHub Release — automatically
+   skipping if `versionCode` wasn't actually bumped, so an unrelated merge to
+   `main` never cuts a spurious release.
+4. Confirm the new Release has both `app-release.apk` and `latest.json` attached,
+   and that `latest.json`'s `versionCode` matches what was just bumped.
+
+The workflow needs four repository secrets set once under **Settings → Secrets
+and variables → Actions**, using the exact same keystore and passwords as local
+signing above: `PAISA_KEYSTORE_BASE64` (output of
+`base64 -i paisa-release.jks | pbcopy`), `PAISA_STORE_PASSWORD`,
+`PAISA_KEY_ALIAS`, `PAISA_KEY_PASSWORD`.
+
+A second workflow, `.github/workflows/ci.yml`, runs `testDebugUnitTest` and
+`assembleDebug` on every push and pull request to `main` — it never touches the
+signing secrets, so it's safe to run against pull requests from forks.
+
 ## Testing note
 
 `app/src/test/resources/corpus.tsv` is a real SMS inbox export. It is **not** in git,
@@ -184,7 +212,9 @@ the "SMS-based money management" exception, declared on the Permissions
 Declaration form. The app does not request `SEND_SMS` or `CALL_PHONE` — a
 balance the inbox never states is typed in by hand instead of the app asking
 the bank for it, so there is nothing to describe or justify beyond the two
-SMS-reading permissions.
+SMS-reading permissions. INTERNET is also requested, solely for the optional
+update check described above (`UpdateChecker.kt`) — it does not read or
+transmit any of the data covered by the SMS permissions.
 
 **Data safety form.** Answer it like this:
 
@@ -192,7 +222,7 @@ SMS-reading permissions.
 | --- | --- |
 | Data collected | Financial info (transactions, balances) and Messages (SMS) |
 | Shared with third parties | No |
-| Transmitted off the device | No. The app has no `INTERNET` permission. |
+| Transmitted off the device | No app data. The app requests `INTERNET` only to check GitHub's release API for a newer version (optional, can be disabled in Settings); the update check itself shares nothing about you or your data. |
 | Encrypted in transit | Not applicable, nothing is sent |
 | Encrypted at rest | Yes, SQLCipher with a Keystore held key |
 | Can the user request deletion | Yes, from Setup: clear activity, clear log, delete an account |

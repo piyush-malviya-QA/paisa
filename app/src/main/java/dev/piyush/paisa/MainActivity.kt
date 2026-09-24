@@ -35,6 +35,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.piyush.paisa.security.AppLock
 import dev.piyush.paisa.ui.*
+import dev.piyush.paisa.update.UpdateAvailableDialog
+import dev.piyush.paisa.update.UpdateCheckResult
+import dev.piyush.paisa.update.UpdateChecker
+import dev.piyush.paisa.update.updateChecksEnabled
 
 private data class Tab(val label: String, val icon: ImageVector, val selected: ImageVector)
 
@@ -115,6 +119,19 @@ fun App() {
     // never has its very first over-budget alert swallowed by a missing
     // permission the app only just realised it needed.
     LaunchedEffect(Unit) { notifPerms {} }
+
+    // The app's only network call. On by default, disableable from Setup >
+    // "Check for updates". Always silent on failure, since a background
+    // version check must never surface an error to the user.
+    var updateInfo by remember { mutableStateOf<UpdateCheckResult.UpdateAvailable?>(null) }
+    LaunchedEffect(Unit) {
+        if (updateChecksEnabled(ctx)) {
+            (UpdateChecker.checkForUpdate(ctx) as? UpdateCheckResult.UpdateAvailable)?.let {
+                updateInfo = it
+            }
+        }
+    }
+    updateInfo?.let { info -> UpdateAvailableDialog(info) { updateInfo = null } }
 
     val ui by vm.ui.collectAsState()
     val snackbarEvent by vm.snackbarEvent.collectAsState()
@@ -358,7 +375,9 @@ fun PermissionGate(onAsk: () -> Unit) {
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    "No internet permission. Your data stays on this phone.",
+                    "Your financial data never leaves this phone. The app only ever " +
+                        "contacts GitHub to check for updates — and you can turn that " +
+                        "off in Settings.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSecondaryContainer
                 )
