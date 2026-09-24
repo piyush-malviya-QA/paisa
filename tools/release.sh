@@ -7,13 +7,20 @@
 # Android debug key. Every Android install shares that key, so a release carrying
 # it is worse than no release.
 #
-# Usage:  tools/release.sh
+# Usage:  tools/release.sh [--major]
+#
+#   --major bumps MAJOR.0 instead of the usual MINOR +1 - see tools/bump_version.sh.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 say() { printf '\n== %s\n' "$*"; }
 fail() { printf '\nrelease: %s\n' "$*" >&2; exit 1; }
+
+case "${1:-}" in
+    --major|"") ;;
+    *) fail "unknown argument '$1'. Usage: tools/release.sh [--major]" ;;
+esac
 
 # ---------------------------------------------------------------- signing keys
 
@@ -112,7 +119,7 @@ if ! git diff --quiet -- "$GRADLE_FILE" || ! git diff --cached --quiet -- "$GRAD
 fi
 
 say "Bumping the version"
-tools/bump_version.sh
+tools/bump_version.sh "$@"
 
 # Only tools/bump_version.sh's edit has touched $GRADLE_FILE at this point (the
 # guard above proved that), so it's always safe to discard on a failed build -
