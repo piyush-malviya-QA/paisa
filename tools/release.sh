@@ -195,6 +195,13 @@ git commit -m "Bump version to ${new_name} (${new_code})" --quiet
 committed=true
 say "Committed version bump: ${new_name} (${new_code})"
 
+# ------------------------------------------------------- the download page
+
+# No auto-generated notes here on purpose - the last few one-line version-bump
+# commits carry no real changelog. Run tools/publish_download.sh again by hand
+# with a real notes string once release notes are written, if wanted.
+tools/publish_download.sh "$apk" "$new_code" "$new_name"
+
 say "Done"
 printf '  bundle, upload this one to Play:  %s\n' "$bundle"
 printf '  APK, for installing directly:     %s\n' "$apk"
