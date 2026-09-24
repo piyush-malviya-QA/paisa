@@ -177,27 +177,28 @@ means never updating the app on Play again, so back it up.
 ### Publishing a direct-APK release (GitHub Releases, no Play Store)
 
 Paisa is also distributed as a signed APK attached to a GitHub Release, checked
-by `UpdateChecker.kt` on every app open. To cut one:
+by `UpdateChecker.kt` on every app open. This is a fully manual process for
+now — GitHub Actions is unusable on this account (billing locked, not being
+cleared), and that turns out to block Actions entirely, not just its hosted
+runners, so there's no automation shortcut here until/unless that changes. To
+cut a release:
 
 1. Bump `versionCode` and `versionName` in `app/build.gradle.kts`, and commit.
-2. Merge that change to `main`.
-3. The `Release` GitHub Actions workflow (`.github/workflows/release.yml`) then
-   runs `tools/release.sh` with the same signing keystore as above, generates a
-   matching `latest.json`, and publishes both as a GitHub Release — automatically
-   skipping if `versionCode` wasn't actually bumped, so an unrelated merge to
-   `main` never cuts a spurious release.
-4. Confirm the new Release has both `app-release.apk` and `latest.json` attached,
-   and that `latest.json`'s `versionCode` matches what was just bumped.
-
-The workflow needs four repository secrets set once under **Settings → Secrets
-and variables → Actions**, using the exact same keystore and passwords as local
-signing above: `PAISA_KEYSTORE_BASE64` (output of
-`base64 -i paisa-release.jks | pbcopy`), `PAISA_STORE_PASSWORD`,
-`PAISA_KEY_ALIAS`, `PAISA_KEY_PASSWORD`.
-
-A second workflow, `.github/workflows/ci.yml`, runs `testDebugUnitTest` and
-`assembleDebug` on every push and pull request to `main` — it never touches the
-signing secrets, so it's safe to run against pull requests from forks.
+2. Run `tools/release.sh` locally (see "Release signing" above) to build and
+   sign `app-release.apk`.
+3. Write a `latest.json` next to it, matching the schema `UpdateChecker.kt`
+   expects:
+   ```json
+   {
+     "versionCode": 10,
+     "versionName": "2.7",
+     "url": "https://github.com/piyush-malviya-QA/paisa/releases/tag/v2.7",
+     "notes": "What changed in this release."
+   }
+   ```
+4. Publish both as a GitHub Release: `gh release create v2.7 app/build/outputs/apk/release/app-release.apk latest.json --title "Paisa 2.7" --generate-notes`.
+5. Confirm the Release has both files attached and that `latest.json`'s
+   `versionCode` matches what was just bumped.
 
 ## Testing note
 
