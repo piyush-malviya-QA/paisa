@@ -60,19 +60,6 @@ jobs:
           PAISA_KEY_ALIAS: ${{ secrets.PAISA_KEY_ALIAS }}
           PAISA_KEY_PASSWORD: ${{ secrets.PAISA_KEY_PASSWORD }}
 
-      - name: Distribute to Firebase App Distribution testers
-        if: steps.gate.outputs.skip == 'false'
-        env:
-          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/firebase-service-account.json
-        run: |
-          echo '${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}' > "$GOOGLE_APPLICATION_CREDENTIALS"
-          npx firebase-tools@latest appdistribution:distribute \
-            app/build/outputs/apk/release/app-release.apk \
-            --app "${{ secrets.FIREBASE_APP_ID }}" \
-            --groups "testers" \
-            --release-notes "Paisa ${{ steps.ver.outputs.versionName }} — see the GitHub Release for details."
-          rm -f "$GOOGLE_APPLICATION_CREDENTIALS"
-
       - name: Generate latest.json
         if: steps.gate.outputs.skip == 'false'
         run: |
@@ -85,7 +72,7 @@ jobs:
           }
           EOF
 
-      - name: Publish GitHub Release (public channel)
+      - name: Publish GitHub Release
         if: steps.gate.outputs.skip == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
