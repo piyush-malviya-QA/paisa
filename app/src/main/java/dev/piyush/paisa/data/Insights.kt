@@ -91,16 +91,21 @@ object Insights {
     fun isSpend(kind: String): Boolean = kind == "DEBIT" || kind == "CARD_SPEND"
 
     /**
-     * Money spent from [fromTs] to now: needs-review rows and credit card bill
-     * payments excluded, same as the home screen's own month figure. Shared so
-     * the budget check running off the UI thread in [Repo.ingest] never
-     * disagrees with what the app shows.
+     * Money spent from [fromTs] to now: needs-review rows, credit card bill payments
+     * and transfers between the user's own accounts excluded, same as the home
+     * screen's own month figure. Shared so the budget check running off the UI thread
+     * in [Repo.ingest] never disagrees with what the app shows.
+     *
+     * Pairing runs over every transaction before the period filter, not after. A
+     * transfer sent on the 30th and received on the 1st has its two halves in
+     * different months, and filtering first would leave each month holding one half
+     * with nothing to cancel it.
      */
     fun spendInPeriod(txns: List<Txn>, accounts: List<Account>, fromTs: Long): Double {
         val real = txns.filter { !it.needsReview }
-        val bills = cardBillIds(real, accounts)
+        val ex = exclusions(real, accounts)
         val spent = real
-            .filter { it.ts >= fromTs && it.amount != null && isSpend(it.kind) && it.id !in bills }
+            .filter { it.ts >= fromTs && it.amount != null && isSpend(it.kind) && it.id !in ex.spendIds }
             .sumOf { it.amount ?: 0.0 }
         return Balance.round2(spent)
     }
@@ -186,6 +191,79 @@ object Insights {
         return claimed
     }
 
+    // -------------------------------------------------- moving your own money
+
+    /**
+     * What to leave out of the spending and income figures, and why there are two
+     * sets rather than one: a card bill only ever removes a debit, while a transfer
+     * between your own accounts has to remove both halves or the month shows income
+     * that never arrived from anywhere.
+     */
+    data class Exclusions(
+        val spendIds: Set<Long> = emptySet(),
+        val incomeIds: Set<Long> = emptySet(),
+        val pairCount: Int = 0
+    )
+
+    /**
+     * Sending money from your own bank account to your own account at another bank
+     * is not spending, and it is not income when it lands - it is the same money,
+     * seen twice. Both balances still move; only the totals ignore it.
+     *
+     * Paired on the UTR alone, which both banks print. Amount and time are not
+     * enough: a payment to a friend and an unrelated salary credit of the same value
+     * the same week would cancel each other out, hiding a real expense AND real
+     * income. Matching the reference is the only way to know it is one transfer.
+     *
+     * A transfer to somebody else has no counterpart here at all - their bank's SMS
+     * arrives on their phone - so nothing pairs and it counts as spending, which is
+     * what it is.
+     *
+     * [txns] must be sorted by ts ascending and already free of excluded rows, as
+     * PaisaDao.allAsc gives it.
+     */
+    fun internalTransferIds(txns: List<Txn>, accounts: List<Account>): Exclusions {
+        val outRules = dev.piyush.paisa.parse.BankParser.transferOutRuleIds
+        val inRules = dev.piyush.paisa.parse.BankParser.transferInRuleIds
+        val known = accounts.map { it.id }.toSet()
+
+        fun legs(rules: Set<String>) = txns.filter {
+            it.ruleId in rules && !it.needsReview &&
+                    it.transferRef != null && it.accountId in known
+        }
+
+        val outs = legs(outRules)
+        if (outs.isEmpty()) return Exclusions()
+        val insByRef = legs(inRules).groupBy { it.transferRef }
+        if (insByRef.isEmpty()) return Exclusions()
+
+        val spend = HashSet<Long>()
+        val income = HashSet<Long>()
+        for (out in outs) {
+            val match = insByRef[out.transferRef]
+                // The receiving account has to be a different one, or a reversal
+                // landing back where it came from would cancel the original.
+                ?.firstOrNull { it.id !in income && it.accountId != out.accountId }
+                ?: continue
+            spend.add(out.id)
+            income.add(match.id)
+        }
+        return Exclusions(spend, income, spend.size)
+    }
+
+    /** Both reasons a transaction is left out of the totals, in one place. */
+    fun exclusions(txns: List<Txn>, accounts: List<Account>): Exclusions {
+        val transfers = internalTransferIds(txns, accounts)
+        val bills = cardBillIds(txns, accounts)
+        return Exclusions(
+            spendIds = transfers.spendIds + bills,
+            incomeIds = transfers.incomeIds,
+            // Both kinds are money moving between the user's own accounts, which is
+            // what the count reports.
+            pairCount = transfers.pairCount + bills.size
+        )
+    }
+
     // ------------------------------------------------------------- the rollup
 
     /**
@@ -204,9 +282,11 @@ object Insights {
         val usable = txns.filter { !it.needsReview && it.amount != null && it.ts >= window }
         if (usable.isEmpty()) return InsightData.EMPTY
 
-        val bills = cardBillIds(usable, accounts)
-        val spends = usable.filter { isSpend(it.kind) && it.id !in bills }
-        val incomes = usable.filter { isIncome(it.kind) }
+        val ex = exclusions(usable, accounts)
+        val spends = usable.filter { isSpend(it.kind) && it.id !in ex.spendIds }
+        // Income drops its half too. A card bill never produces one, but the receiving
+        // side of your own transfer does, and counting it would invent income.
+        val incomes = usable.filter { isIncome(it.kind) && it.id !in ex.incomeIds }
 
         val today = startOfDay(now)
         val firstDay = startOfDay(usable.first().ts)
@@ -292,7 +372,7 @@ object Insights {
             hasData = true,
             daysOfHistory = daysOfHistory,
             monthsWithData = monthsWithData,
-            internalTransfersExcluded = bills.size,
+            internalTransfersExcluded = ex.pairCount,
             payeeCoverage = coverage,
             spendThisMonth = Balance.round2(spendThisTotal),
             incomeThisMonth = Balance.round2(incomeThisTotal),

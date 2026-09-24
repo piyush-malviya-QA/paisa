@@ -18,6 +18,26 @@ const val TYPE_FASTAG = "FASTAG"
  */
 const val IGNORE = "IGNORE"
 
+/**
+ * Where a transaction sits in the transfer lifecycle. Additive to [Txn.needsReview]
+ * rather than a replacement for it, so every existing query keeps working while the
+ * two states that used to be indistinguishable finally separate: "a human has to
+ * decide this" versus "the bank has not confirmed it yet".
+ *
+ * Invariants, enforced centrally by TxnState.violations:
+ *
+ *   ORDINARY               anything - not in a transfer workflow
+ *   AWAITING_CONFIRMATION  needsReview, has an account, no ref yet
+ *   POSTED                 not needsReview, has an account, HAS a ref
+ *   MANUALLY_POSTED        not needsReview, has an account, no ref, never reconciled again
+ *   UNMATCHED_CONFIRMATION needsReview, no account
+ */
+const val STATUS_ORDINARY = "ORDINARY"
+const val STATUS_AWAITING_CONFIRMATION = "AWAITING_CONFIRMATION"
+const val STATUS_POSTED = "POSTED"
+const val STATUS_MANUALLY_POSTED = "MANUALLY_POSTED"
+const val STATUS_UNMATCHED_CONFIRMATION = "UNMATCHED_CONFIRMATION"
+
 @Entity(tableName = "accounts")
 data class Account(
     @PrimaryKey val id: String,          // e.g. "HDFC:1111:BANK"
@@ -33,7 +53,8 @@ data class Account(
 
 @Entity(
     tableName = "txns",
-    indices = [Index(value = ["smsKey"], unique = true), Index("accountId"), Index("ts")]
+    indices = [Index(value = ["smsKey"], unique = true), Index("accountId"), Index("ts"),
+        Index("transferRef")]
 )
 data class Txn(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -51,7 +72,14 @@ data class Txn(
     val needsReview: Boolean,
     val excluded: Boolean = false,       // user marked "not a transaction"
     val sender: String,
-    val body: String
+    val body: String,
+    /** One of the STATUS_* values. See their doc for the invariants. */
+    val status: String = STATUS_ORDINARY,
+    /**
+     * The transfer's UTR, normalised. Both legs of one transfer print it, which is
+     * what lets them be paired exactly instead of guessed at from amount and time.
+     */
+    val transferRef: String? = null
 )
 
 /** A balance the user typed in by hand. Acts as an anchor from that moment on. */
@@ -72,7 +100,10 @@ data class Setting(@PrimaryKey val key: String, val value: String)
  * This is the only way to see why something did not parse, so it is kept small
  * and shown in Setup.
  */
-@Entity(tableName = "raw_log")
+@Entity(
+    tableName = "raw_log",
+    indices = [Index(value = ["sender", "body"], unique = true)]
+)
 data class RawLog(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val ts: Long,
@@ -159,6 +190,105 @@ interface PaisaDao {
     @Query("SELECT EXISTS(SELECT 1 FROM txns WHERE smsKey LIKE :pattern)")
     suspend fun smsKeyPatternExists(pattern: String): Boolean
     @Update suspend fun updateTxn(t: Txn)
+
+    // ------------------------------------------------------------ transfer reconciliation
+    //
+    // Money is matched on rounded paise, never a tolerance: 100000.00 must not match
+    // 100000.50. LIMIT 2 throughout is deliberate - the caller needs to know whether
+    // there is more than one candidate, never which one is newest. Picking "the latest"
+    // out of several would eventually clear the wrong debit.
+
+    @Query("""SELECT * FROM txns WHERE needsReview = 1 AND status = 'AWAITING_CONFIRMATION'
+              AND ruleId = :ruleId AND CAST(ROUND(amount * 100) AS INTEGER) = :paise
+              AND ts BETWEEN :fromTs AND :toTs ORDER BY ts DESC LIMIT 2""")
+    suspend fun awaitingConfirmation(
+        ruleId: String, paise: Long, fromTs: Long, toTs: Long
+    ): List<Txn>
+
+    @Query("""SELECT * FROM txns WHERE needsReview = 1 AND status = 'UNMATCHED_CONFIRMATION'
+              AND ruleId = :confirmRuleId AND CAST(ROUND(amount * 100) AS INTEGER) = :paise
+              AND ts BETWEEN :fromTs AND :toTs ORDER BY ts ASC LIMIT 2""")
+    suspend fun unmatchedConfirmations(
+        confirmRuleId: String, paise: Long, fromTs: Long, toTs: Long
+    ): List<Txn>
+
+    /**
+     * "Has this UTR already produced a source debit?" - never "does this UTR exist".
+     * Both legs of a transfer carry the same UTR, so a bare existence check would be
+     * true for every successful transfer and the debit would never post. Scoping by
+     * rule is what asks the real question; the destination credit sits in
+     * transferInRuleIds and so can never satisfy it.
+     *
+     * Not scoped by account: one UTR has exactly one source debit, and the
+     * confirmation path has to ask this when it has no account to scope by.
+     */
+    @Query("""SELECT EXISTS(SELECT 1 FROM txns WHERE transferRef = :ref
+              AND ruleId IN (:outRuleIds) AND excluded = 0)""")
+    suspend fun outLegExists(ref: String, outRuleIds: Collection<String>): Boolean
+
+    /**
+     * Posts a pending debit. One statement: the duplicate check lives in the WHERE
+     * clause rather than in a separate read, because two SMS broadcasts are handled
+     * on separate coroutines and a read-then-write would let both pass.
+     *
+     * Returns rows changed - 0 means someone else won, or the row moved on.
+     */
+    @Query("""UPDATE txns SET needsReview = 0, status = 'POSTED', transferRef = :ref, ts = :postedTs
+              WHERE id = :id AND needsReview = 1 AND status = 'AWAITING_CONFIRMATION'
+                AND NOT EXISTS (SELECT 1 FROM txns p WHERE p.transferRef = :ref
+                                AND p.ruleId IN (:outRuleIds) AND p.excluded = 0 AND p.id != :id)""")
+    suspend fun postPending(
+        id: Long, ref: String, postedTs: Long, outRuleIds: Collection<String>
+    ): Int
+
+    /**
+     * Claims an unmatched confirmation so only one worker can consume it. Hidden
+     * rather than deleted: the row's smsKey is what stops a later inbox rescan
+     * importing that message again.
+     */
+    @Query("""UPDATE txns SET excluded = 1, needsReview = 0
+              WHERE id = :confirmationId AND status = 'UNMATCHED_CONFIRMATION' AND excluded = 0""")
+    suspend fun claimUnmatchedConfirmation(confirmationId: Long): Int
+
+    /**
+     * The confirmation arrived before the initiation. Claim the stored confirmation
+     * and post the debit, or do neither: each statement guards itself, and the
+     * transaction is what stops a consumed confirmation being left with no debit
+     * behind it.
+     */
+    @Transaction
+    suspend fun reconcileReverse(
+        confirmationId: Long, pendingId: Long, ref: String, postedTs: Long,
+        outRuleIds: Collection<String>
+    ): Boolean {
+        if (claimUnmatchedConfirmation(confirmationId) != 1) return false
+        check(postPending(pendingId, ref, postedTs, outRuleIds) == 1) {
+            "pending row moved under a reverse reconcile; rolling back"
+        }
+        return true
+    }
+
+    /**
+     * An ordinary debit that carries a UTR. Guarded in the same statement that
+     * writes, so two workers cannot both find no leg and both insert one.
+     *
+     * Returns the new rowid, or -1 when the guard held and nothing was inserted
+     * because this UTR already has a source debit.
+     */
+    @Query("""INSERT INTO txns (smsKey, accountId, ts, kind, amount, party, ruleId,
+                                statedBalance, availableLimit, currency, confidence,
+                                needsReview, excluded, sender, body, status, transferRef)
+              SELECT :smsKey, :accountId, :ts, :kind, :amount, :party, :ruleId,
+                     :statedBalance, :availableLimit, :currency, :confidence,
+                     :needsReview, 0, :sender, :body, :status, :ref
+              WHERE NOT EXISTS (SELECT 1 FROM txns p WHERE p.transferRef = :ref
+                                AND p.ruleId IN (:outRuleIds) AND p.excluded = 0)""")
+    suspend fun insertDebitIfNoOutLeg(
+        smsKey: String, accountId: String?, ts: Long, kind: String, amount: Double?,
+        party: String?, ruleId: String?, statedBalance: Double?, availableLimit: Double?,
+        currency: String, confidence: Double, needsReview: Boolean, sender: String,
+        body: String, status: String, ref: String, outRuleIds: Collection<String>
+    ): Long
     @Query("SELECT * FROM txns WHERE excluded = 0 AND needsReview = 0 ORDER BY ts DESC LIMIT :limit")
     fun recent(limit: Int): Flow<List<Txn>>
     @Query("SELECT * FROM txns WHERE excluded = 0 ORDER BY ts ASC")
@@ -191,7 +321,13 @@ interface PaisaDao {
     @Query("DELETE FROM anchors WHERE accountId = :acc") suspend fun deleteAnchorsFor(acc: String)
 
     // raw message log
-    @Insert suspend fun addLog(l: RawLog)
+    // IGNORE, not the default ABORT: a repeat ingest() of a message already
+    // logged (every ON_START backfill re-scans since discoverAccounts() never
+    // advances the cutoff) must silently no-op here, or the same message piles
+    // up in the log once per app foreground. The first occurrence's ts/outcome
+    // - typically the live "saved" from SmsReceiver, ahead of any backfill
+    // re-scan - is the one worth keeping.
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun addLog(l: RawLog)
     @Query("SELECT * FROM raw_log ORDER BY ts DESC LIMIT 200")
     fun logs(): Flow<List<RawLog>>
     @Query("SELECT * FROM raw_log ORDER BY ts DESC LIMIT 200")
@@ -253,7 +389,7 @@ data class AccountCount(val id: String, val n: Int)
 @Database(
     entities = [Account::class, Txn::class, ManualAnchor::class, Learned::class,
         Setting::class, RawLog::class, Subscription::class, Budget::class],
-    version = 9, exportSchema = true
+    version = 11, exportSchema = true
 )
 abstract class PaisaDb : RoomDatabase() {
     abstract fun dao(): PaisaDao
@@ -378,8 +514,51 @@ abstract class PaisaDb : RoomDatabase() {
             }
         }
 
+        /**
+         * Transfer lifecycle: a status every row now carries, and the UTR that pairs
+         * the two legs of one transfer.
+         *
+         * Existing rows default to ORDINARY, not POSTED. POSTED promises "not
+         * needsReview, and has a ref", which no legacy row can honour - defaulting to
+         * it would put every row already sitting in the review queue into a state the
+         * invariants forbid, on the first launch after upgrade.
+         */
+        /** Exposed so a test runs the statements that actually ship, not a copy of them. */
+        val MIGRATION_9_10_SQL = listOf(
+            "ALTER TABLE txns ADD COLUMN status TEXT NOT NULL DEFAULT 'ORDINARY'",
+            "ALTER TABLE txns ADD COLUMN transferRef TEXT",
+            "CREATE INDEX IF NOT EXISTS index_txns_transferRef ON txns(transferRef)"
+        )
+
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                MIGRATION_9_10_SQL.forEach(db::execSQL)
+            }
+        }
+
+        /**
+         * `raw_log` had no dedup key at all, so every foreground re-running
+         * `backfill()` since app setup (the cutoff never advances) appended a
+         * fresh "already recorded" row for every message already logged. This
+         * collapses what already piled up, then the new unique index (declared
+         * on the entity) stops it happening again - the same fix `txns.smsKey`
+         * already applies to transactions.
+         */
+        /** Exposed so a test runs the statements that actually ship, not a copy of them. */
+        val MIGRATION_10_11_SQL = listOf(
+            "DELETE FROM raw_log WHERE id NOT IN (SELECT MIN(id) FROM raw_log GROUP BY sender, body)",
+            "CREATE UNIQUE INDEX IF NOT EXISTS index_raw_log_sender_body ON raw_log(sender, body)"
+        )
+
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                MIGRATION_10_11_SQL.forEach(db::execSQL)
+            }
+        }
+
         val MIGRATIONS: Array<Migration> =
-            arrayOf(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+            arrayOf(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
+                MIGRATION_9_10, MIGRATION_10_11)
 
         @Volatile private var instance: PaisaDb? = null
 
@@ -395,6 +574,20 @@ abstract class PaisaDb : RoomDatabase() {
             instance ?: synchronized(this) {
                 instance ?: open(ctx.applicationContext).also { instance = it }
             }
+
+        /**
+         * An unencrypted, in-memory database, for tests only.
+         *
+         * [open] goes through SQLCipher, whose native library cannot load on a plain
+         * JVM, so the reconciliation and balance logic would otherwise be untestable
+         * without a device. Production still goes through [open]; nothing about the
+         * on-disk encryption changes.
+         */
+        @androidx.annotation.VisibleForTesting
+        fun buildInMemoryForTest(ctx: Context): PaisaDb =
+            Room.inMemoryDatabaseBuilder(ctx, PaisaDb::class.java)
+                .addMigrations(*MIGRATIONS)
+                .build()
 
         /**
          * Opens the database through SQLCipher.

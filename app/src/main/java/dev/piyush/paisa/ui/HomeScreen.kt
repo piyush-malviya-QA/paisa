@@ -469,12 +469,15 @@ private fun MonthPulse(ins: InsightData, monthlyBudget: Double?) {
             ins.biggest?.let { b ->
                 add("Biggest single payment ${money(b.amount, show)} on ${fmtDay.format(Date(b.ts))}.")
             }
+            // Card bill payments and transfers between the user's own accounts are
+            // both money that never left, so the wording covers both rather than
+            // naming card bills, which it no longer only counts.
             if (ins.internalTransfersExcluded > 0) {
                 add(
                     if (ins.internalTransfersExcluded == 1)
-                        "1 credit card bill payment left out, so it is not counted twice."
-                    else "${ins.internalTransfersExcluded} credit card bill payments left out, " +
-                            "so they are not counted twice."
+                        "1 move between your own accounts left out, so it is not counted twice."
+                    else "${ins.internalTransfersExcluded} moves between your own accounts left " +
+                            "out, so they are not counted twice."
                 )
             }
         }

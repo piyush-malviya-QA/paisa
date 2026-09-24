@@ -38,6 +38,21 @@ class LockPolicyTest {
         assertTrue("gone for over a minute", p.onForeground(1_200 + 60_001))
     }
 
+    /**
+     * The system permission dialog (SMS on first run, notifications right
+     * after) backgrounds the Activity exactly like the dialer or the share
+     * sheet. Treating it as an ordinary departure - a zero-second relock
+     * grace locks the app while the dialog is still up, which tears down the
+     * launcher that would otherwise receive the grant result.
+     */
+    @Test
+    fun aPermissionDialogIsAHandoffToo() {
+        val p = policy()
+        p.expectHandoff(1_000)
+        assertFalse("granting a permission is not the user leaving", p.onBackground(1_200))
+        assertFalse("and coming back once granted is not either", p.onForeground(1_500))
+    }
+
     /** A hand-off that never turned into one must not excuse a later departure. */
     @Test
     fun aStaleHandoffIsIgnored() {

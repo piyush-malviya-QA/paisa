@@ -62,6 +62,9 @@ class AccountsWidgetProvider : AppWidgetProvider() {
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
                         revealWidgets(context)
+                    } catch (e: Throwable) {
+                        // Never let a bad reveal kill the receiver.
+                        android.util.Log.w("PaisaWidget", "reveal failed", e)
                     } finally {
                         pending.finish()
                     }
@@ -76,6 +79,9 @@ class AccountsWidgetProvider : AppWidgetProvider() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 for (id in ids) updateOne(context, mgr, id)
+            } catch (e: Throwable) {
+                // Never let a bad account/balance reach kill the receiver.
+                android.util.Log.w("PaisaWidget", "widget refresh failed", e)
             } finally {
                 pending.finish()
             }
