@@ -693,3 +693,27 @@ Backfill re-reads the whole inbox on every open and the log has no dedup, so the
 same personal messages were logged again each time and pushed bank rows out of the
 200-row cap. A bank sender Paisa does not recognise yet is no longer logged; adding
 it to `BankSenders` is the fix for that case.
+
+## 2026-09-24 - update checker and release CI/CD (version bump pending)
+
+### What changed
+| File | Change | Why |
+|---|---|---|
+| `AndroidManifest.xml` | Adds `INTERNET`, scoped by comment to the update check alone | First network permission the app has ever requested |
+| `update/UpdateChecker.kt` | New. Fetches `latest.json` from GitHub Releases, compares `versionCode`, returns a result | The only file in the app allowed to touch a networking API |
+| `update/UpdateCheckerPrefs.kt` | New. Plain SharedPreferences on/off flag, default on | Lets the user turn network access back off entirely |
+| `MainActivity.kt`, `ui/SetupScreen.kt` | Wires the check into app open, adds a "Check for updates" toggle and dialog, and updates the permission-gate copy | Surfaces the update and its off-switch |
+| `data/Brands.kt`, `ui/SetupScreen.kt` (doc comments) | Rewrites "no INTERNET permission" rationale comments to reference the new, narrow exception | Keeps in-code claims accurate |
+| `README.md` | Updates the intro, the Play Store data-safety table, and the permissions paragraph; adds a "Publishing a direct-APK release" section | Public privacy claims and release docs must match the code |
+| `.github/workflows/release.yml` | New. Builds, signs (reusing `tools/release.sh` and the existing keystore), and publishes a GitHub Release + `latest.json` on merges to `main` that bump `versionCode` | Automates the previously fully-manual release process |
+| `.github/workflows/ci.yml` | New. Runs unit tests and a debug build on every push/PR to `main`, no signing secrets in scope | Routine build validation, safe for PRs from forks |
+
+### Why
+Added an optional, disableable update checker that contacts GitHub only — the
+first INTERNET permission the app has ever requested. No financial data, SMS
+content, or transaction history leaves the device; turning the new "Check for
+updates" toggle off in Setup returns the app to zero network activity. Paired
+with a GitHub Actions pipeline that reuses the existing signing keystore
+unchanged, so in-place updates keep working, and a version-aware gate so a
+routine merge to `main` doesn't cut a release unless `versionCode` actually
+went up.

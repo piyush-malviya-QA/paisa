@@ -1,0 +1,88 @@
+name: Release
+
+# Fires on every merge to main. The "already released" gate below skips the
+# rest of the job unless versionCode in app/build.gradle.kts actually went up,
+# so a routine PR merge that doesn't bump the version never cuts a release.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    # macOS runner, to match the SDK-path fallbacks tools/release.sh already
+    # knows about (Android Studio's default install location on a Mac).
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version from build.gradle.kts
+        id: ver
+        run: |
+          vc=$(grep -oE 'versionCode = [0-9]+' app/build.gradle.kts | grep -oE '[0-9]+')
+          vn=$(grep -oE 'versionName = "[^"]+"' app/build.gradle.kts | grep -oE '"[^"]+"' | tr -d '"')
+          echo "versionCode=$vc" >> "$GITHUB_OUTPUT"
+          echo "versionName=$vn" >> "$GITHUB_OUTPUT"
+
+      - name: Check whether this version was already released
+        id: gate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          latest_vc=0
+          if gh release download latest --pattern latest.json --output latest-published.json --clobber 2>/dev/null; then
+            latest_vc=$(grep -oE '"versionCode": *[0-9]+' latest-published.json | grep -oE '[0-9]+' || echo 0)
+          fi
+          if [ "${{ steps.ver.outputs.versionCode }}" -le "${latest_vc:-0}" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "versionCode ${{ steps.ver.outputs.versionCode }} was not bumped past the last release ($latest_vc) - skipping."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-java@v4
+        if: steps.gate.outputs.skip == 'false'
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Decode release keystore
+        if: steps.gate.outputs.skip == 'false'
+        run: |
+          echo "${{ secrets.PAISA_KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/paisa-release.jks"
+          echo "PAISA_STORE_FILE=$RUNNER_TEMP/paisa-release.jks" >> "$GITHUB_ENV"
+
+      - name: Build and sign (tools/release.sh)
+        if: steps.gate.outputs.skip == 'false'
+        run: |
+          chmod +x tools/release.sh
+          tools/release.sh
+        env:
+          PAISA_STORE_PASSWORD: ${{ secrets.PAISA_STORE_PASSWORD }}
+          PAISA_KEY_ALIAS: ${{ secrets.PAISA_KEY_ALIAS }}
+          PAISA_KEY_PASSWORD: ${{ secrets.PAISA_KEY_PASSWORD }}
+
+      - name: Generate latest.json
+        if: steps.gate.outputs.skip == 'false'
+        run: |
+          cat > latest.json <<EOF
+          {
+            "versionCode": ${{ steps.ver.outputs.versionCode }},
+            "versionName": "${{ steps.ver.outputs.versionName }}",
+            "url": "https://github.com/${{ github.repository }}/releases/tag/v${{ steps.ver.outputs.versionName }}",
+            "notes": "See the release page for what changed."
+          }
+          EOF
+
+      - name: Publish GitHub Release
+        if: steps.gate.outputs.skip == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "v${{ steps.ver.outputs.versionName }}" \
+            app/build/outputs/apk/release/app-release.apk \
+            latest.json \
+            --title "Paisa ${{ steps.ver.outputs.versionName }}" \
+            --generate-notes

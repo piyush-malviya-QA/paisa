@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -21,11 +22,14 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import dev.piyush.paisa.data.*
+import dev.piyush.paisa.update.setUpdateChecksEnabled
+import dev.piyush.paisa.update.updateChecksEnabled
 
 @Composable
 fun SetupScreen(
@@ -150,6 +154,36 @@ fun SetupScreen(
                 else "${ignoredCount.size} kind(s) of message skipped",
                 onClick = onOpenIgnored
             )
+        }
+
+        item { SectionTitle("Updates") }
+        item {
+            val ctx = LocalContext.current
+            var updatesEnabled by remember { mutableStateOf(updateChecksEnabled(ctx)) }
+            ActionCard(
+                icon = Icons.Default.SystemUpdate,
+                title = "Check for updates",
+                body = "Paisa checks GitHub for a newer version when it opens. Nothing " +
+                        "about your accounts, balances or messages is ever sent — only " +
+                        "a request for the latest release info."
+            ) {
+                Row(
+                    Modifier
+                        .toggleable(
+                            value = updatesEnabled,
+                            role = Role.Switch,
+                            onValueChange = {
+                                updatesEnabled = it
+                                setUpdateChecksEnabled(ctx, it)
+                            }
+                        )
+                        .heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Check for updates", Modifier.weight(1f))
+                    Switch(checked = updatesEnabled, onCheckedChange = null)
+                }
+            }
         }
 
         item { SectionTitle("Feedback & support") }
@@ -309,9 +343,10 @@ private fun BatteryOptimizationRow(ctx: android.content.Context) {
 }
 
 /**
- * Opens the GeassForge contact form in the browser, prefilled for Paisa. The app
- * has no INTERNET permission, so the browser does the sending - Paisa itself
- * attaches nothing; the person types whatever they choose to share.
+ * Opens the GeassForge contact form in the browser, prefilled for Paisa. Paisa's
+ * own network access is limited to UpdateChecker.kt's GitHub version check, so
+ * this flow routes through the browser instead - Paisa itself attaches nothing;
+ * the person types whatever they choose to share.
  */
 @Composable
 private fun FeedbackRow(
