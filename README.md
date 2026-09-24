@@ -180,8 +180,17 @@ Paisa is also distributed as a signed APK attached to a GitHub Release, checked
 by `UpdateChecker.kt` on every app open. This is a fully manual process for
 now — GitHub Actions is unusable on this account (billing locked, not being
 cleared), and that turns out to block Actions entirely, not just its hosted
-runners, so there's no automation shortcut here until/unless that changes. To
-cut a release:
+runners, so there's no automation shortcut here until/unless that changes.
+
+**Known limitation:** this repo is currently **private**, so the anonymous
+URL `UpdateChecker.kt` fetches (`.../releases/latest/download/latest.json`)
+404s for anyone without repo access — confirmed by testing a real release.
+The update checker will silently never find an update, and the Release page
+isn't downloadable by the public, until the repo (or a separate public
+distribution path) is made public. Left as-is for now; revisit before relying
+on this for real users.
+
+To cut a release:
 
 1. Bump `versionCode` and `versionName` in `app/build.gradle.kts`, and commit.
 2. Run `tools/release.sh` locally (see "Release signing" above) to build and

@@ -720,3 +720,18 @@ is locked, and — confirmed by testing — that blocks Actions from dispatching
 reverted; cutting a release is a manual `tools/release.sh` + `gh release
 create` process for now (see the README), to revisit if Actions becomes
 available again.
+
+## 2026-09-24 - version 2.7, first cut with the update checker
+
+### What changed
+Bumped to `versionCode = 10`, `versionName = "2.7"` and published as a GitHub
+Release (`v2.7`) with `app-release.apk` and `latest.json` attached, following
+the manual process above.
+
+### Known limitation
+`piyush-malviya-QA/paisa` is currently a **private** repo. The anonymous URL
+`UpdateChecker.kt` fetches confirmed 404s without repo access, so the update
+checker cannot actually find this (or any future) release for a real user,
+and the Release page isn't publicly downloadable either. Left as-is
+deliberately for now; revisit (likely: making the repo public) before relying
+on this release for anyone outside repo collaborators.
