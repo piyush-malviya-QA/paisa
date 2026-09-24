@@ -137,6 +137,10 @@ fun App() {
     val snackbarEvent by vm.snackbarEvent.collectAsState()
     var tab by remember { mutableStateOf(0) }
     var setupSub by remember { mutableStateOf<SetupSub?>(null) }
+    // Review used to be its own bottom-nav tab; it now opens from a button in
+    // the Activity screen's header instead, so it needs its own visibility
+    // flag rather than a tab index.
+    var showReview by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     var amountsVisible by remember { mutableStateOf(AppLock.amountsVisible(ctx)) }
 
@@ -180,7 +184,6 @@ fun App() {
         Tab("Home", Icons.Outlined.Home, Icons.Filled.Home),
         Tab("Accounts", Icons.Outlined.AccountBalance, Icons.Filled.AccountBalance),
         Tab("Activity", Icons.Outlined.ReceiptLong, Icons.Filled.ReceiptLong),
-        Tab("Review", Icons.Outlined.HelpOutline, Icons.Filled.Help),
         Tab("Setup", Icons.Outlined.Settings, Icons.Filled.Settings)
     )
 
@@ -191,7 +194,8 @@ fun App() {
                 title = {
                     Text(
                         when {
-                            tab == 4 && setupSub != null -> setupSub!!.title
+                            showReview -> "Review"
+                            tab == 3 && setupSub != null -> setupSub!!.title
                             tab == 0 -> "Paisa"
                             else -> tabs[tab].label
                         },
@@ -199,14 +203,43 @@ fun App() {
                     )
                 },
                 navigationIcon = {
-                    if (tab == 4 && setupSub != null) {
+                    if (showReview) {
+                        IconButton(onClick = { showReview = false }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+                        }
+                    } else if (tab == 3 && setupSub != null) {
                         IconButton(onClick = { setupSub = null }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
                         }
                     }
                 },
                 actions = {
-                    if (tab == 0 || tab == 1) {
+                    if (!showReview && tab == 2) {
+                        IconButton(onClick = { showReview = true }) {
+                            // No contentDescription on the icon itself: the badge's own
+                            // description already says how many messages need review,
+                            // and the button's own label covers the plain case.
+                            if (ui.reviewCount > 0) {
+                                BadgedBox(badge = {
+                                    Badge {
+                                        Text(
+                                            ui.reviewCount.toString(),
+                                            modifier = Modifier.semantics {
+                                                contentDescription =
+                                                    if (ui.reviewCount == 1) "1 message needs review"
+                                                    else "${ui.reviewCount} messages need review"
+                                            }
+                                        )
+                                    }
+                                }) {
+                                    Icon(Icons.Outlined.HelpOutline, "Review")
+                                }
+                            } else {
+                                Icon(Icons.Outlined.HelpOutline, "Review")
+                            }
+                        }
+                    }
+                    if (!showReview && (tab == 0 || tab == 1)) {
                         IconButton(onClick = {
                             amountsVisible = !amountsVisible
                             AppLock.setAmountsVisible(ctx, amountsVisible)
@@ -235,28 +268,12 @@ fun App() {
                     val selected = tab == i
                     NavigationBarItem(
                         selected = selected,
-                        onClick = { if (tab != i) setupSub = null; tab = i },
+                        onClick = { if (tab != i) setupSub = null; showReview = false; tab = i },
                         icon = {
                             // No contentDescription: the visible label below is already
                             // part of this item's semantics, and naming the icon too made
                             // a screen reader say every tab's name twice.
-                            val icon = if (selected) t.selected else t.icon
-                            if (i == 3 && ui.reviewCount > 0)
-                                BadgedBox(badge = {
-                                    Badge {
-                                        Text(
-                                            ui.reviewCount.toString(),
-                                            modifier = Modifier.semantics {
-                                                contentDescription =
-                                                    if (ui.reviewCount == 1) "1 message needs review"
-                                                    else "${ui.reviewCount} messages need review"
-                                            }
-                                        )
-                                    }
-                                }) {
-                                    Icon(icon, null)
-                                }
-                            else Icon(icon, null)
+                            Icon(if (selected) t.selected else t.icon, null)
                         },
                         label = { Text(t.label, style = MaterialTheme.typography.labelSmall) }
                     )
@@ -266,11 +283,12 @@ fun App() {
     ) { pad ->
         CompositionLocalProvider(LocalAmountsVisible provides amountsVisible) {
             Box(Modifier.padding(pad)) {
-                when (tab) {
-                    0 -> HomeScreen(ui) { tab = 3 }
+                if (showReview) {
+                    ReviewScreen(vm, ui)
+                } else when (tab) {
+                    0 -> HomeScreen(ui) { showReview = true }
                     1 -> AccountsScreen(vm, ui)
                     2 -> TxnScreen(vm, ui)
-                    3 -> ReviewScreen(vm, ui)
                     else -> when (setupSub) {
                         SetupSub.ACCOUNTS -> ManageAccountsScreen(vm, ui)
                         SetupSub.MESSAGE_LOG -> MessageLogScreen(vm)
