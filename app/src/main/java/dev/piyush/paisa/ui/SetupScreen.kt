@@ -153,6 +153,32 @@ fun SetupScreen(
             )
         }
 
+        item { SectionTitle("Feedback & support") }
+        item {
+            FeedbackRow(
+                icon = Icons.Default.Lightbulb,
+                title = "Request a feature",
+                subtitle = "Something Paisa should do",
+                type = "feature"
+            )
+        }
+        item {
+            FeedbackRow(
+                icon = Icons.Default.AutoAwesome,
+                title = "Share an idea",
+                subtitle = "A problem a new tool could solve",
+                type = "idea"
+            )
+        }
+        item {
+            FeedbackRow(
+                icon = Icons.Default.ReportProblem,
+                title = "Report a problem",
+                subtitle = "Something broke or a bank SMS was missed",
+                type = "complaint"
+            )
+        }
+
         item { Spacer(Modifier.height(72.dp)) }
     }
 }
@@ -286,6 +312,36 @@ private fun BatteryOptimizationRow(ctx: android.content.Context) {
         }
     )
 }
+
+/**
+ * Opens the GeassForge contact form in the browser, prefilled for Paisa. The app
+ * has no INTERNET permission, so the browser does the sending - Paisa itself
+ * attaches nothing; the person types whatever they choose to share.
+ */
+@Composable
+private fun FeedbackRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    type: String
+) {
+    val ctx = LocalContext.current
+    EntryPointRow(
+        icon = icon,
+        title = title,
+        subtitle = "$subtitle. Opens in your browser.",
+        onClick = {
+            val uri = android.net.Uri.parse("$FEEDBACK_URL?app=paisa&type=$type&from=app")
+            try {
+                ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri))
+            } catch (_: android.content.ActivityNotFoundException) {
+                android.widget.Toast.makeText(ctx, "No browser found to open the form", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    )
+}
+
+private const val FEEDBACK_URL = "https://geassforge.com/contact"
 
 /** A tappable row that opens a dedicated screen, with a count/summary and a chevron. */
 @Composable

@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.piyush.paisa.data.*
+import dev.piyush.paisa.parse.BankSenders
 import dev.piyush.paisa.security.AppLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
@@ -197,6 +198,11 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
      * the phone was off, the app wasn't the default SMS app in time, and so on.
      */
     fun ingestManual(sender: String, body: String) = viewModelScope.launch(Dispatchers.IO) {
+        // ingest() leaves no log row for a non-bank sender, so say why here.
+        if (BankSenders.bankOf(sender) == null) {
+            _snackbarEvent.value = SnackbarEvent("Sender not recognised as a bank.", isError = true)
+            return@launch
+        }
         val result = repo.ingest(sender, System.currentTimeMillis(), body)
         _snackbarEvent.value = when (result) {
             1 -> SnackbarEvent("Saved as a transaction.")
@@ -299,7 +305,8 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
      */
     fun shareLog() = viewModelScope.launch(Dispatchers.IO) {
         try {
-            val rows = dao.logsNow()
+            // Older versions logged every SMS. Only bank messages leave the phone.
+            val rows = dao.logsNow().filter { BankSenders.bankOf(it.sender) != null }
             val accs = dao.accountsNow()
             val redact = Redact(accs.map { it.id })
             val sb = StringBuilder()
@@ -317,7 +324,7 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
             val f = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ENGLISH)
             rows.forEach {
                 sb.appendLine("---")
-                sb.appendLine("${f.format(Date(it.ts))}  ${it.sender}")
+                sb.appendLine("${f.format(Date(it.ts))}  ${redact.clean(it.sender)}")
                 sb.appendLine("OUTCOME: ${redact.clean(it.outcome)}")
                 sb.appendLine(redact.clean(it.body))
             }
