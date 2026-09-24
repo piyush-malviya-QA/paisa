@@ -121,6 +121,14 @@ fi
 say "Bumping the version"
 tools/bump_version.sh "$@"
 
+# Read back what was just written, for the output filenames and the commit
+# message below - the same values, so they can never disagree with each other.
+new_code="$(grep -oE 'versionCode = [0-9]+' "$GRADLE_FILE" | grep -oE '[0-9]+')"
+new_name="$(grep -oE 'versionName = "[^"]+"' "$GRADLE_FILE" | grep -oE '"[^"]+"' | tr -d '"')"
+
+app_name="$(sed -n 's/.*name="app_name">\(.*\)<\/string>.*/\1/p' app/src/main/res/values/strings.xml | head -1)"
+[ -n "$app_name" ] || fail "could not find app_name in app/src/main/res/values/strings.xml"
+
 # Only tools/bump_version.sh's edit has touched $GRADLE_FILE at this point (the
 # guard above proved that), so it's always safe to discard on a failed build -
 # nothing else's work is in there to lose.
@@ -145,6 +153,16 @@ bundle="app/build/outputs/bundle/release/app-release.aab"
 apk="app/build/outputs/apk/release/app-release.apk"
 [ -f "$bundle" ] || fail "the bundle was not produced at $bundle"
 [ -f "$apk" ] || fail "the APK was not produced at $apk"
+
+# Gradle's own output names never carry the version - rename the copies handed
+# out below so two builds sitting in a Downloads folder never get confused for
+# each other.
+dist_bundle="$(dirname "$bundle")/${app_name}-${new_name}.aab"
+dist_apk="$(dirname "$apk")/${app_name}-${new_name}.apk"
+cp "$bundle" "$dist_bundle"
+cp "$apk" "$dist_apk"
+bundle="$dist_bundle"
+apk="$dist_apk"
 
 # ------------------------------------------------------------- the signature
 
@@ -172,8 +190,6 @@ fi
 
 # --------------------------------------------------------------- commit the bump
 
-new_code="$(grep -oE 'versionCode = [0-9]+' "$GRADLE_FILE" | grep -oE '[0-9]+')"
-new_name="$(grep -oE 'versionName = "[^"]+"' "$GRADLE_FILE" | grep -oE '"[^"]+"' | tr -d '"')"
 git add "$GRADLE_FILE"
 git commit -m "Bump version to ${new_name} (${new_code})" --quiet
 committed=true
