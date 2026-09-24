@@ -183,21 +183,49 @@ by `UpdateChecker.kt` on every app open. To cut one:
 2. Merge that change to `main`.
 3. The `Release` GitHub Actions workflow (`.github/workflows/release.yml`) then
    runs `tools/release.sh` with the same signing keystore as above, generates a
-   matching `latest.json`, and publishes both as a GitHub Release — automatically
-   skipping if `versionCode` wasn't actually bumped, so an unrelated merge to
-   `main` never cuts a spurious release.
+   matching `latest.json`, publishes both as a GitHub Release, and separately
+   pushes the same APK to Firebase App Distribution for a private tester group
+   — automatically skipping all of that if `versionCode` wasn't actually
+   bumped, so an unrelated merge to `main` never cuts a spurious release.
 4. Confirm the new Release has both `app-release.apk` and `latest.json` attached,
    and that `latest.json`'s `versionCode` matches what was just bumped.
 
-The workflow needs four repository secrets set once under **Settings → Secrets
-and variables → Actions**, using the exact same keystore and passwords as local
-signing above: `PAISA_KEYSTORE_BASE64` (output of
-`base64 -i paisa-release.jks | pbcopy`), `PAISA_STORE_PASSWORD`,
-`PAISA_KEY_ALIAS`, `PAISA_KEY_PASSWORD`.
+**This runs on a self-hosted runner, not GitHub's hosted runners** (GitHub
+Actions billing is locked on this account, and hosted runners are off the
+table until/unless that's cleared). Concretely, that means:
+- A machine named `paisa-mac` needs the GitHub Actions runner installed and
+  running as a background service (**Settings → Actions → Runners** on the
+  repo shows whether it's `Idle` or offline).
+- Both workflows only run while that Mac is powered on, network-connected, and
+  the runner service is up — there's no cloud fallback.
+- That Mac needs Node.js/npm on `PATH` (for `npx firebase-tools`) in addition
+  to the JDK 17 + Android SDK it already has for local development.
+
+The workflow needs six repository secrets set once under **Settings → Secrets
+and variables → Actions**:
+
+| Secret | Contents |
+|---|---|
+| `PAISA_KEYSTORE_BASE64` | `base64 -i paisa-release.jks \| pbcopy` — the exact same keystore used for local signing above |
+| `PAISA_STORE_PASSWORD`, `PAISA_KEY_ALIAS`, `PAISA_KEY_PASSWORD` | Same values as local signing above |
+| `FIREBASE_APP_ID` | The Android app's Firebase App ID (`1:XXXXXXXXXXXX:android:YYYYYYYYYYYYYYYY`), from Firebase Console → Project settings → General |
+| `FIREBASE_SERVICE_ACCOUNT_JSON` | Full JSON key of a GCP service account with the **Firebase App Distribution Admin** role, same project as the Firebase app |
+
+Firebase App Distribution is a **separate, invite-only tester channel** — set
+up a project in the [Firebase Console](https://console.firebase.google.com),
+register the Android app (applicationId `dev.piyush.paisa`; no need to
+download or commit `google-services.json`, since nothing in the app itself
+uses a Firebase SDK — this is a build-time upload only), create a `testers`
+group under App Distribution and add tester emails, then create the service
+account under **IAM & Admin → Service Accounts** in the same GCP project. The
+public GitHub Release + `latest.json` (what `UpdateChecker.kt` polls) remains
+the only channel regular users ever see.
 
 A second workflow, `.github/workflows/ci.yml`, runs `testDebugUnitTest` and
-`assembleDebug` on every push and pull request to `main` — it never touches the
-signing secrets, so it's safe to run against pull requests from forks.
+`assembleDebug` on every push and pull request to `main` — it never touches
+the signing or Firebase secrets, so it's safe to run against pull requests
+from forks. It runs on the same self-hosted `paisa-mac` runner, since GitHub's
+hosted runners aren't available on this account.
 
 ## Testing note
 
