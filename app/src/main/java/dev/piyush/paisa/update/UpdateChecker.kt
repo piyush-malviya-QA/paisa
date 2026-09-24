@@ -21,14 +21,22 @@ import javax.net.ssl.HttpsURLConnection
 
 /**
  * The only file in this app that is allowed to touch a networking API. It fetches
- * one small JSON file from one hardcoded GitHub Releases URL, compares a version
- * number, and returns a result — nothing else. No analytics, no crash reporting,
- * no telemetry belongs anywhere near this module; the "Paisa's only network
+ * one small JSON file from one hardcoded URL, compares a version number, and
+ * returns a result — nothing else. No analytics, no crash reporting, no
+ * telemetry belongs anywhere near this module; the "Paisa's only network
  * access is the update check" claim in the manifest and README is only true as
  * long as that stays a rule enforced by not touching this file, not just intent.
+ *
+ * Was GitHub Releases; the paisa repo is private, so that URL 404s for anyone
+ * without repo access. Now a public Vercel Blob object that tools/release.sh /
+ * tools/publish_download.sh (paisa) upload to after every release, fetched
+ * without any token or GitHub dependency at all.
+ *
+ * TODO: replace with the real object URL tools/publish_download.sh prints on
+ * its first successful upload (same host every run after that).
  */
 private const val LATEST_JSON_URL =
-    "https://github.com/piyush-malviya-QA/paisa/releases/latest/download/latest.json"
+    "https://REPLACE_WITH_BLOB_PUBLIC_HOST.public.blob.vercel-storage.com/paisa/latest.json"
 
 sealed interface UpdateCheckResult {
     data class UpdateAvailable(

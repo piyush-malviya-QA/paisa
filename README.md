@@ -164,8 +164,8 @@ if the result carries the Android debug key.
 
 | Output | Path | Use |
 | --- | --- | --- |
-| Bundle | `app/build/outputs/bundle/release/app-release.aab` | Upload this to Play |
-| APK | `app/build/outputs/apk/release/app-release.apk` | Install directly on a phone |
+| Bundle | `app/build/outputs/bundle/release/Paisa-<versionName>.aab` | Upload this to Play |
+| APK | `app/build/outputs/apk/release/Paisa-<versionName>.apk` | Install directly on a phone |
 
 Play takes the **`.aab`**, not the APK. `./gradlew :app:bundleRelease` builds it
 on its own if you would rather not use the script.
@@ -174,40 +174,45 @@ Turn on **Play App Signing** at the first upload. Google then holds the signing
 key, and this upload key can be rotated if it ever leaks. Losing the upload key
 means never updating the app on Play again, so back it up.
 
-### Publishing a direct-APK release (GitHub Releases, no Play Store)
+### Publishing a direct-APK release (no Play Store)
 
-Paisa is also distributed as a signed APK attached to a GitHub Release, checked
-by `UpdateChecker.kt` on every app open. This is a fully manual process for
-now — GitHub Actions is unusable on this account (billing locked, not being
-cleared), and that turns out to block Actions entirely, not just its hosted
-runners, so there's no automation shortcut here until/unless that changes.
+Paisa is also distributed as a signed APK, checked by `UpdateChecker.kt` on
+every app open. That used to mean a GitHub Release on this repo — but the repo
+is **private**, so the anonymous URL the checker fetched 404'd for anyone
+without repo access (confirmed by testing a real release). Distribution now
+goes through a public Vercel Blob store instead, fed by a small download page
+on the Paisa marketing site (`geassforge.com/paisa/download`, in the separate
+`linkverse-website` repo) — nothing about this needs the `paisa` repo itself
+to be public.
 
-**Known limitation:** this repo is currently **private**, so the anonymous
-URL `UpdateChecker.kt` fetches (`.../releases/latest/download/latest.json`)
-404s for anyone without repo access — confirmed by testing a real release.
-The update checker will silently never find an update, and the Release page
-isn't downloadable by the public, until the repo (or a separate public
-distribution path) is made public. Left as-is for now; revisit before relying
-on this for real users.
+`tools/release.sh` builds and signs `Paisa-<versionName>.apk`/`.aab`
+(`app/build/outputs/.../`), then calls `tools/publish_download.sh`, which
+uploads the APK and a matching `latest.json` to the Blob store — but only if
+`PAISA_BLOB_TOKEN` is set in the environment. Without it, `publish_download.sh`
+is a no-op and the release build still succeeds locally with nothing
+published. To wire it up:
 
-To cut a release:
-
-1. Bump `versionCode` and `versionName` in `app/build.gradle.kts`, and commit.
-2. Run `tools/release.sh` locally (see "Release signing" above) to build and
-   sign `app-release.apk`.
-3. Write a `latest.json` next to it, matching the schema `UpdateChecker.kt`
-   expects:
-   ```json
-   {
-     "versionCode": 10,
-     "versionName": "2.7",
-     "url": "https://github.com/piyush-malviya-QA/paisa/releases/tag/v2.7",
-     "notes": "What changed in this release."
-   }
+1. Get the Blob store's read-write token from the Vercel dashboard (Storage →
+   `linkverse-website-blob` → Settings) and export it:
+   ```bash
+   export PAISA_BLOB_TOKEN=...
    ```
-4. Publish both as a GitHub Release: `gh release create v2.7 app/build/outputs/apk/release/app-release.apk latest.json --title "Paisa 2.7" --generate-notes`.
-5. Confirm the Release has both files attached and that `latest.json`'s
-   `versionCode` matches what was just bumped.
+2. Run `tools/release.sh` as usual (see "Release signing" above) — it bumps
+   the version, builds, signs, and publishes in one go.
+3. `publish_download.sh` prints the object URLs it uploaded to. The very
+   first time this runs, put that host into `LATEST_JSON_URL` in
+   `UpdateChecker.kt` (currently a placeholder) and into the fetch URL on
+   `linkverse-website`'s `/paisa/download` page — it's the same host on every
+   run after that, so this is a one-time step.
+
+CI (Bitrise, not GitHub Actions — see below) runs the same two scripts on a
+release build, with `PAISA_BLOB_TOKEN` and the signing details as Bitrise
+secrets, so a release can also be cut without a local machine.
+
+**Why not GitHub Actions:** tried twice (hosted runner, then self-hosted) and
+abandoned both times — this account's billing lock blocks Actions from
+dispatching *any* workflow run, not just hosted runners. Bitrise is a
+separate, unaffected account.
 
 ## Testing note
 
