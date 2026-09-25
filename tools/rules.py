@@ -48,6 +48,11 @@ NOISE = [
     r'Loan Acc .* closed|IT Refund',
     r'value your relationship|part payment clause|interaction experience',
     r'received today for processing|ASBA application',
+    # A NEFT-completion notice names the money's destination, not the phone
+    # owner's own balance. Without this, the generic fallback reads "credited
+    # to Beneficiary AC NO. XXNNNN" as if XXNNNN were the user's own account
+    # and invents a phantom account for whoever they paid.
+    r'credited to Beneficiary',
 ]
 KEEP_OVERRIDE = [r'having balance Rs', r'Statement is sent', r'Amt Due']
 
@@ -272,8 +277,26 @@ CARD_RULES = [
 # ---------------------------------------------------------------- generic fallback
 # Runs only when no template matched. Keeps the app working when a bank silently
 # changes its wording, which is the normal failure mode for SMS parsers.
+#
+# The bare "credit" alternative exists for phrasing like "a credit of Rs.X",
+# but it must not fire on the product name "Credit Card" - a purely
+# promotional message ("...your SBI Credit Card xx8143 Trxn...") has no
+# transaction in it at all, and would otherwise be read as money moving and
+# spawn a phantom account for that card. "debit" gets no such guard: unlike
+# "credit", it is how real debit-card transactions are narrated with no other
+# verb at all (e.g. "...by SBI Debit Card X4267 done at...") - excluding it
+# would silently drop those into Kind.UNKNOWN instead.
 G_DEBIT = r'\b(debited|debit|spent|sent|withdrawn|paid|deducted|purchase|transferred)\b'
-G_CREDIT = r'\b(credited|credit|received|deposited|refund|reversal)\b'
+G_CREDIT = r'\b(credited|credit(?!\s*card)|received|deposited|refund|reversal)\b'
 G_AMOUNT = r'(?:INR|Rs|USD)\.?\s*(?P<amt>\d[\d,]*(?:\.\d{1,2})?)'
 G_ACCOUNT = r'(?:A/[Cc]|AC|a/c|Acct|Account|Card|card)\s*(?:No\.?|ending(?:\s+with)?)?\s*[*xX#]{1,}\s*(?P<acc>\d{4,})'
 G_CARD_HINT = r'credit\s*card|BLOCK\s+CC'
+# A bank-account message that explicitly says "debit card" (e.g. "withdrawn ...
+# On HDFC Bank Debit Card xxNNNN", "... by SBI Debit Card XNNNN done at ...")
+# is a debit/ATM card tied to a real account, same shape as the named
+# HDFC_DC_*/KOTAK_DC_* rules. It is deliberately narrower than "any generic
+# match keyed off the word Card" - a real credit card can also be captured via
+# a bare "Card no. XXNNNN" wording that never says "credit card" (so it isn't
+# caught by G_CARD_HINT either), and that must stay its own standalone
+# account, not get silently folded away as if it were a debit card.
+G_DEBIT_CARD_HINT = r'debit\s*card'

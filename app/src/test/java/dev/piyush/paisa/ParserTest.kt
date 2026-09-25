@@ -1,5 +1,6 @@
 package dev.piyush.paisa
 
+import dev.piyush.paisa.parse.AcctType
 import dev.piyush.paisa.parse.BankParser
 import dev.piyush.paisa.parse.CardParser
 import dev.piyush.paisa.parse.Kind
@@ -256,6 +257,74 @@ class ParserTest {
         assertNull(parse("VM-HDFCBK-S", "123456 is the OTP for your transaction. Do not share."))
         assertNull(parse("JD-HDFCBN-S", "Your A/c is pre-approved for a Personal Loan. Check details."))
         assertNull(parse("JM-PHONPE-S", "Sent Rs.30.00 from your account"))  // not a bank sender
+    }
+
+    // ---- regressions for the phantom-account bugs found via a real inbox export ----
+
+    @Test
+    fun creditCardEmiOfferIsNotReadAsAPayment() {
+        // Purely promotional: no money moves. The bare "credit" in "Credit
+        // Card" used to be read as the transaction verb, inventing a
+        // CARD_PAYMENT (and a phantom account) out of an EMI-conversion offer.
+        // BankParser's catch-all still answers (this sender/wording isn't
+        // noise), but it must fall all the way to the UNKNOWN sentinel with no
+        // account, not guess a payment.
+        val p = parse(
+            "AD-SBICRD-P",
+            "Enjoy Zero Processing Fee on Flexipay EMI! Simply convert your SBI " +
+                "Credit Card xx9999 Trxn. of the combined value of Rs. 33,765.05 " +
+                "done on 29 MAY'26 into EMIs for 24 months or more at reduced rate " +
+                "of interest. For all other tenures, the Processing Fee will be 1% " +
+                "or Rs. 2,000, whichever is less."
+        )!!
+        assertEquals(Kind.UNKNOWN, p.kind)
+        assertNull(p.last4)
+    }
+
+    @Test
+    fun beneficiaryAccountIsNotMistakenForYourOwn() {
+        // Names the RECIPIENT's masked account, not the phone owner's. Used to
+        // be captured as if it were one of the user's own accounts.
+        val p = parse(
+            "JX-SBIPSG-S",
+            "Dear Customer, Your NEFT of Rs 25,000.00 with UTR SBIN426007016101 " +
+                "DTD 07/01/2026 credited to Beneficiary AC NO. XX0099 at NGSB0000005 " +
+                "on 07/01/2026 at 05:31 PM.-SBI"
+        )
+        assertNull(p)
+    }
+
+    @Test
+    fun unseenDebitCardWordingIsMarkedViaCard() {
+        // Neither HDFC_DC_ATM nor HDFC_DC_ATM2 matches this exact word order, so
+        // it falls to the generic fallback. It must still be flagged viaCard, or
+        // autoLinkCards() can never fold this card into the real bank account -
+        // it stands alone as a duplicate account forever.
+        val p = parse(
+            "JM-HDFCBK-S",
+            "You've withdrawn Rs.400 On HDFC Bank Debit Card xx7777 At CAMP ROAD " +
+                "On 2023-12-13:14:28:45 Avl bal: Rs.2712.99"
+        )!!
+        assertTrue("must come from the generic extractor", p.generic)
+        assertEquals(AcctType.BANK, p.acctType)
+        assertEquals("7777", p.last4)
+        assertTrue("must be marked as a card, so it folds into the bank account", p.viaCard)
+    }
+
+    @Test
+    fun bareCardNumberCreditCardStaysItsOwnAccount() {
+        // A real credit card can be captured via a bare "Card no. XXNNNN" that
+        // never says "credit card" either, so it can't be told apart from a
+        // debit card by wording alone here. It must NOT be marked viaCard, or
+        // autoLinkCards() would silently fold a genuine, separate credit card
+        // (its own limit and statement) into the checking account.
+        val p = parse(
+            "AD-AXISBK-S",
+            "Spent Card no. XX5555 INR 1369.86 04-12-24 12:42:12 SOME MERCHANT " +
+                "Avl Lmt INR 47040.14 SMS BLOCK 5555 to 919951860002, if not you"
+        )!!
+        assertEquals("5555", p.last4)
+        assertFalse("a bare Card-no. match must not be assumed to be a debit card", p.viaCard)
     }
 
     // ------------------------------------------------------------ RTGS, the three real messages
