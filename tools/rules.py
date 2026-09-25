@@ -6,6 +6,15 @@ AMT = r'(?P<amt>-?\d[\d,]*(?:\.\d{1,2})?)'
 # takes the LAST four digits, so XX161111 gives 1111 and XXXXX424444 gives 4444.
 ACC = r'(?P<acc>\d{4,})'
 
+# The currencies a charge can be printed in. Rupees in either spelling, or a
+# foreign code - the app converts a foreign charge to rupees by itself (see
+# Fx.kt / Repo.convertForeign), so this list should match Fx.supported. A foreign
+# code must not be the tail of a longer word, or "...CAD" in a merchant name
+# would read as Canadian dollars.
+FOREIGN_CODES = ['USD', 'EUR', 'GBP', 'SGD', 'AUD', 'CAD', 'CHF', 'JPY', 'HKD',
+                 'THB', 'MYR', 'NZD']
+CUR = r'(?P<cur>INR|Rs\.?|(?<![A-Za-z])(?:' + '|'.join(FOREIGN_CODES) + r'))'
+
 BANK_TAGS = [
     ('HDFCBK', 'HDFC'), ('HDFCBN', 'HDFC'), ('HDFCBA', 'HDFC'), ('HDFCSL', 'HDFC'),
     ('KOTAKB', 'KOTAK'), ('KOTAKM', 'KOTAK'), ('KOTAK', 'KOTAK'),
@@ -120,10 +129,10 @@ def spend_pair(id_base, bank, kind, acct, card_words, block_word, extra=None):
     ex['require'] = r'BLOCK\s+' + block_word
     return [
         (id_base, bank, kind, acct,
-         r'Spent\s+Rs\.?\s*'+AMT+r'\s+(?:On|From)\s+'+card_words+r'\s+[xX]*'+ACC+r'\s+At\s+(?P<party>.+?)\s+On\s',
+         r'Spent\s+'+CUR+r'\s*'+AMT+r'\s+(?:On|From)\s+'+card_words+r'\s+[xX]*'+ACC+r'\s+At\s+(?P<party>.+?)\s+On\s',
          dict(ex)),
         (id_base + '2', bank, kind, acct,
-         r'Rs\.?\s*'+AMT+r'\s+spent\s+on\s+'+card_words+r'\s+[xX]*'+ACC+r'\s+at\s+(?P<party>.+?)\s+on\s',
+         CUR+r'\s*'+AMT+r'\s+spent\s+on\s+'+card_words+r'\s+[xX]*'+ACC+r'\s+at\s+(?P<party>.+?)\s+on\s',
          dict(ex)),
     ]
 
@@ -200,7 +209,7 @@ BANK_RULES = [
  ('KOTAK_PG_DR','KOTAK','DEBIT','BANK',
   r'Rs\.?\s*'+AMT+r'\s+debited\s+from\s+A/C\s+[xX]*'+ACC+r'\s+via\s+Kotak\s+Bank\s+(?P<party>PG)',{}),
  ('KOTAK_DC_SPEND','KOTAK','DEBIT','BANK',
-  r'Rs\.?\s*'+AMT+r'\s+spent\s+(?:on|using)\s+Kotak\s+Bank\s+Debit\s+Card\s+[xX]*'+ACC+r'\s+(?:at|on)\s+(?P<party>.+?)\s+on\s',
+  CUR+r'\s*'+AMT+r'\s+spent\s+(?:on|using)\s+Kotak\s+Bank\s+Debit\s+Card\s+[xX]*'+ACC+r'\s+(?:at|on)\s+(?P<party>.+?)\s+on\s',
   {'bal':BAL_AVL,'via_card':True}),
 
  # ---------------------------------------------------------------- UCO
@@ -291,7 +300,7 @@ CARD_RULES = [
  # 233867284282 On 17-09" - the "by UPI <ref>" clause is optional so this
  # also reads a non-UPI POS spend in the same wording.
  ('HDFC_CC_TXN','HDFC','CARD_SPEND','CARD',
-  r'Txn\s+Rs\.?\s*'+AMT+r'\s+On\s+HDFC\s+Bank\s+Card\s+[xX]*'+ACC+r'\s+At\s+(?P<party>.+?)\s+(?:by\s+UPI\s+\S+\s+)?On\s+\d',
+  r'Txn\s+'+CUR+r'\s*'+AMT+r'\s+On\s+HDFC\s+Bank\s+Card\s+[xX]*'+ACC+r'\s+At\s+(?P<party>.+?)\s+(?:by\s+UPI\s+\S+\s+)?On\s+\d',
   {'require':r'BLOCK\s+CC'}),
  ('HDFC_CC_PAY1','HDFC','CARD_PAYMENT','CARD',
   r'PAYMENT\s+OF\s+Rs\.?\s*'+AMT+r'\s+RECEIVED\s+TOWARDS\s+YOUR\s+CREDIT\s+CARD\s+ENDING\s+WITH\s+'+ACC,
@@ -307,10 +316,10 @@ CARD_RULES = [
 
  # ---------------------------------------------------------------- ICICI
  ('ICICI_CC_SPEND1','ICICI','CARD_SPEND','CARD',
-  r'(?P<cur>INR|USD|Rs\.?)\s*'+AMT+r'\s+spent\s+using\s+ICICI\s+Bank\s+Card\s+[xX]*'+ACC+r'\s+on\s+\S+\s+on\s+(?P<party>.+?)\.',
+  CUR+r'\s*'+AMT+r'\s+spent\s+using\s+ICICI\s+Bank\s+Card\s+[xX]*'+ACC+r'\s+on\s+\S+\s+on\s+(?P<party>.+?)\.',
   {'avl':AVL_LIMIT}),
  ('ICICI_CC_SPEND2','ICICI','CARD_SPEND','CARD',
-  r'(?P<cur>INR|USD|Rs\.?)\s*'+AMT+r'\s+spent\s+on\s+ICICI\s+Bank\s+Card\s+[xX]*'+ACC+r'\s+on\s+\S+\s+at\s+(?P<party>.+?)\.',
+  CUR+r'\s*'+AMT+r'\s+spent\s+on\s+ICICI\s+Bank\s+Card\s+[xX]*'+ACC+r'\s+on\s+\S+\s+at\s+(?P<party>.+?)\.',
   {'avl':AVL_LIMIT}),
  ('ICICI_CC_PAY','ICICI','CARD_PAYMENT','CARD',
   r'Payment\s+of\s+Rs\.?\s*'+AMT+r'\s+has\s+been\s+received\s+on\s+your\s+ICICI\s+Bank\s+Credit\s+Card\s+[xX]*'+ACC,{}),
@@ -320,7 +329,7 @@ CARD_RULES = [
   r'ICICI\s+Bank\s+Credit\s+Card\s+[xX]*'+ACC+r'\s+Statement.*?Total\s+of\s+Rs\.?\s*'+AMT,{}),
 # ---- reversals
  ('ICICI_CC_REVERSED','ICICI','CARD_REFUND','CARD',
-  r'transaction\s+of\s+(?P<cur>INR|USD|Rs\.?)\s*'+AMT+r'\s+on\s+ICICI\s+Bank\s+Credit\s+Card\s+[xX]*'+ACC+r'\s+at\s+(?P<party>.+?)\s+dated.*?has\s+been\s+reversed',
+  r'transaction\s+of\s+'+CUR+r'\s*'+AMT+r'\s+on\s+ICICI\s+Bank\s+Credit\s+Card\s+[xX]*'+ACC+r'\s+at\s+(?P<party>.+?)\s+dated.*?has\s+been\s+reversed',
   {'avl':AVL_LIMIT}),
  ('HDFC_CC_REVERSED','HDFC','CARD_REFUND','CARD',
   r'Transaction\s+Reversed!\s*On\s+HDFC\s+Bank\s+CREDIT\s+Card\s+[xX]*'+ACC+r'\s+Amt:\s*Rs\.?\s*'+AMT+r'\s+By\s+(?P<party>.+?)\s+On\s',{}),
@@ -329,7 +338,7 @@ CARD_RULES = [
  # "Spent Card no. XX6302 INR 1369.86 04-12-24 12:42:12 AIRTEL PAYM Avl Lmt
  # INR 47040.14 SMS BLOCK 6302 to ..."
  ('AXIS_CC_SPEND','AXIS','CARD_SPEND','CARD',
-  r'Spent\s+Card\s+no\.?\s+[xX]*'+ACC+r'\s+INR\s*'+AMT+r'\s+\S+\s+\S+\s+(?P<party>.+?)\s+Avl\s+Lmt',
+  r'Spent\s+Card\s+no\.?\s+[xX]*'+ACC+r'\s+'+CUR+r'\s*'+AMT+r'\s+\S+\s+\S+\s+(?P<party>.+?)\s+Avl\s+Lmt',
   {'avl':AVL_LIMIT}),
  ('AXIS_CC_DUE','AXIS','CARD_STATEMENT','CARD',
   r'Payment\s+of\s+INR\s*'+AMT+r'\s+for\s+Axis\s+Bank\s+Credit\s+Card\s+no\.?\s+[xX]*'+ACC+r'\s+is\s+due\s+on',{}),
@@ -345,7 +354,7 @@ CARD_RULES = [
  # so accepting it here costs nothing and captures kind/amount/party
  # correctly wherever SBI Card happens to reveal all four digits.
  ('SBICARD_SPEND','SBICARD','CARD_SPEND','CARD',
-  r'Rs\.?\s*'+AMT+r'\s+spent\s+on\s+your\s+SBI\s+Credit\s+Card\s+ending\s+[xX]*(?P<acc>\d{2,})\s+at\s+(?P<party>.+?)\s+on\s',{}),
+  CUR+r'\s*'+AMT+r'\s+spent\s+on\s+your\s+SBI\s+Credit\s+Card\s+ending\s+[xX]*(?P<acc>\d{2,})\s+at\s+(?P<party>.+?)\s+on\s',{}),
  ('SBICARD_PAY_AUTOSWEEP','SBICARD','CARD_PAYMENT','CARD',
   r'received\s+payment\s+of\s+Rs\.?\s*'+AMT+r'\s+via\s+Auto\s+Sweep\s+and\s+it\s+has\s+been\s+credited\s+to\s+your\s+SBI\s+Credit\s+Card\s+ending\s+[xX]*(?P<acc>\d{2,})\s+on\s',{}),
  # The completion half of the auto-debit reminder (see SBICARD_AUTODEBIT_DUE
@@ -380,7 +389,7 @@ CARD_RULES = [
 # would silently drop those into Kind.UNKNOWN instead.
 G_DEBIT = r'\b(debited|debit|spent|sent|withdrawn|paid|deducted|purchase|transferred)\b'
 G_CREDIT = r'\b(credited|credit(?!\s*card)|received|deposited|refund|reversal)\b'
-G_AMOUNT = r'(?:INR|Rs|USD)\.?\s*(?P<amt>\d[\d,]*(?:\.\d{1,2})?)'
+G_AMOUNT = r'(?P<cur>INR|Rs|(?<![A-Za-z])(?:' + '|'.join(FOREIGN_CODES) + r'))\.?\s*(?P<amt>\d[\d,]*(?:\.\d{1,2})?)'
 G_ACCOUNT = r'(?:A/[Cc]|AC|a/c|Acct|Account|Card|card)\s*(?:No\.?|ending(?:\s+with)?)?\s*[*xX#]{1,}\s*(?P<acc>\d{4,})'
 G_CARD_HINT = r'credit\s*card|BLOCK\s+CC'
 # A bank-account message that explicitly says "debit card" (e.g. "withdrawn ...

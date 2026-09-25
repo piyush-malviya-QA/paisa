@@ -13,9 +13,10 @@ import javax.net.ssl.HttpsURLConnection
 /**
  * Fetches one exchange rate into rupees, for the day a transaction happened.
  *
- * The app's second and last network path, beside UpdateChecker. It runs only when
- * the user opens the change-currency dialog, and it sends a currency code and a
- * date - never an amount, an account, a merchant or any part of a message.
+ * The app's second and last network path, beside UpdateChecker. It runs only for a
+ * charge made in another currency - when one is recorded, on app open while one is
+ * still unpriced, and in the change-currency dialog - and it sends a currency code
+ * and a date: never an amount, an account, a merchant or any part of a message.
  *
  * Frankfurter serves the European Central Bank's daily reference rates, needs no
  * key, and answers for any past date. On a weekend or holiday it answers with the

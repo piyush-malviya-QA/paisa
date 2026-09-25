@@ -350,7 +350,7 @@ private fun BatteryOptimizationRow(ctx: android.content.Context) {
 /**
  * Opens the GeassForge contact form in the browser, prefilled for Paisa. Paisa's
  * own network access is limited to UpdateChecker.kt's version check and
- * FxRates.kt's on-request exchange rate, so
+ * FxRates.kt's exchange-rate lookup, so
  * this flow routes through the browser instead - Paisa itself attaches nothing;
  * the person types whatever they choose to share.
  */

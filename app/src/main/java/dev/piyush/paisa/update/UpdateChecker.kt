@@ -21,7 +21,8 @@ import javax.net.ssl.HttpsURLConnection
 
 /**
  * One of the only two files in this app allowed to touch a networking API (the
- * other is net/FxRates.kt, which fetches an exchange rate on request). It fetches
+ * other is net/FxRates.kt, which fetches an exchange rate for a foreign-currency
+ * charge). It fetches
  * one small JSON file from one hardcoded URL, compares a version number, and
  * returns a result — nothing else. No analytics, no crash reporting, no
  * telemetry belongs anywhere near this module; the "Paisa's only network

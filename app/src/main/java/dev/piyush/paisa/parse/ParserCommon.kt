@@ -150,10 +150,16 @@ internal val avlLimit = rx("""(?:Avl|Available)\.?\s*(?:Limit|Lmt|LIMIT)\s*(?:IS
 internal val refPat = rx("""(?:UTR(?:\s*Ref)?|Txn\s*No|Transaction\s*No|RRN)\.?\s*:?\s*(?<ref>[A-Za-z0-9]{3,}(?:[-/][A-Za-z0-9]{2,}){0,3})(?![A-Za-z0-9])""")
 internal val gDebit = rx("""\b(debited|debit|spent|sent|withdrawn|paid|deducted|purchase|transferred)\b""")
 internal val gCredit = rx("""\b(credited|credit(?!\s*card)|received|deposited|refund|reversal)\b""")
-internal val gAmount = rx("""(?:INR|Rs|USD)\.?\s*(?<amt>\d[\d,]*(?:\.\d{1,2})?)""")
+internal val gAmount = rx("""(?<cur>INR|Rs|(?<![A-Za-z])(?:USD|EUR|GBP|SGD|AUD|CAD|CHF|JPY|HKD|THB|MYR|NZD))\.?\s*(?<amt>\d[\d,]*(?:\.\d{1,2})?)""")
 internal val gAccount = rx("""(?:A/[Cc]|AC|a/c|Acct|Account|Card|card)\s*(?:No\.?|ending(?:\s+with)?)?\s*[*xX#]{1,}\s*(?<acc>\d{4,})""")
 internal val gCard = rx("""credit\s*card|BLOCK\s+CC""")
 internal val gDebitCard = rx("""debit\s*card""")
+
+/** "Rs", "Rs.", "INR" or nothing is rupees; anything else is the code as printed. */
+internal fun currencyOf(token: String?): String {
+    val t = token?.trim()?.trimEnd('.')?.uppercase() ?: return "INR"
+    return if (t == "RS" || t == "INR" || t.isEmpty()) "INR" else t
+}
 
 internal fun num(s: String?): Double? =
     s?.replace(",", "")?.trim()?.toDoubleOrNull()

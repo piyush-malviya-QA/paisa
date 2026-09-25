@@ -125,8 +125,8 @@ fun App() {
     // permission the app only just realised it needed.
     LaunchedEffect(Unit) { notifPerms {} }
 
-    // One of the app's two network calls (the other is FxRates, on request
-    // from the change-currency dialog). On by default, disableable from Setup >
+    // One of the app's two network calls (the other is FxRates, for a charge
+    // made in another currency). On by default, disableable from Setup >
     // "Check for updates". Always silent on failure, since a background
     // version check must never surface an error to the user.
     var updateInfo by remember { mutableStateOf<UpdateCheckResult.UpdateAvailable?>(null) }
@@ -405,8 +405,8 @@ fun PermissionGate(onAsk: () -> Unit) {
                 Text(
                     "Your financial data never leaves this phone. The app only goes " +
                         "online to check for updates, which you can turn off in " +
-                        "Settings, and to look up an exchange rate when you change a " +
-                        "transaction's currency.",
+                        "Settings, and to look up an exchange rate when a card is " +
+                        "charged in another currency.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSecondaryContainer
                 )

@@ -8,8 +8,9 @@ import java.util.Locale
  * [Txn.amount] is always the rupee figure: it is what every balance, spend total,
  * budget and insight sums. A charge made in another currency keeps the number the
  * bank printed in [Txn.originalAmount], and the rate that turned it into rupees in
- * [Txn.fxRate]. Until someone converts it, [Txn.amount] still holds the printed
- * foreign number - [isUnconverted] is how the screen tells.
+ * [Txn.fxRate]. Repo.convertForeign does that on its own as each one arrives; until
+ * it can (offline), [Txn.amount] still holds the printed foreign number -
+ * [isUnconverted] is how the screen tells.
  *
  * Pure on purpose: no Android, no Room, so every case is cheap to test.
  */
@@ -75,6 +76,33 @@ object Fx {
             originalAmount = printed,
             fxRate = rate
         )
+    }
+
+    /**
+     * How far a card's own figure may sit from the market rate and still be trusted.
+     * A bank bills a little above the reference rate - a forex markup of a few
+     * percent plus tax on it - so the band leans high. Outside it, something else
+     * moved the limit between the two messages (a payment, a missed SMS), and the
+     * drop is not this charge.
+     */
+    private const val CARD_BAND_LOW = 0.95
+    private const val CARD_BAND_HIGH = 1.12
+
+    /**
+     * The rate an automatic conversion uses, or null to leave the row for later.
+     *
+     * The card's own limit drop wins when there is one and it agrees with the
+     * market: it is what the bank actually billed. Otherwise the market rate. With
+     * no market rate there is nothing to check the card's figure against, so the
+     * row waits for the next pass rather than trusting an unverified difference.
+     */
+    fun autoRate(printed: Double, billedByCard: Double?, market: Double?): Double? {
+        if (market == null || market <= 0 || printed <= 0) return null
+        if (billedByCard != null) {
+            val implied = billedByCard / printed
+            if (implied / market in CARD_BAND_LOW..CARD_BAND_HIGH) return implied
+        }
+        return market
     }
 
     /**

@@ -2,6 +2,7 @@ package dev.piyush.paisa.data
 
 import android.content.Context
 import android.net.Uri
+import dev.piyush.paisa.net.FxRates
 import dev.piyush.paisa.parse.AcctType
 import dev.piyush.paisa.parse.BankParser
 import dev.piyush.paisa.parse.BankSenders
@@ -44,7 +45,28 @@ private const val LOG_SLACK = 50
 /** Attempts before a write that keeps hitting a locked database is given up on. */
 private const val BUSY_ATTEMPTS = 3
 
-class Repo(private val ctx: Context, val dao: PaisaDao) {
+/** After a failed rate lookup, how long every pass skips the network. */
+private const val FX_OFFLINE_BACKOFF_MS = 2 * 60_000L
+
+/**
+ * [rates] looks up a rupee rate for a currency on a day. Swappable so tests never
+ * touch the network.
+ */
+class Repo(
+    private val ctx: Context,
+    val dao: PaisaDao,
+    private val rates: suspend (code: String, ts: Long) -> FxRates.RateQuote? =
+        { code, ts -> FxRates.fetch(code, ts) }
+) {
+
+    internal companion object {
+        /**
+         * Shared across Repo instances - the receiver makes a new one per message -
+         * so a burst of messages while offline costs one timeout, not one each.
+         */
+        @Volatile @androidx.annotation.VisibleForTesting
+        internal var fxOfflineUntil = 0L
+    }
 
     data class Discovery(val read: Int, val accounts: Int, val cutoff: Long)
 
@@ -289,6 +311,17 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
             outcome = if (isBusy(e)) "database was busy; will be retried on the next scan"
             else "error: ${e.message}"
         }
+        // A charge in another currency is converted to rupees before anything reads
+        // it - the budget check just below included. Never allowed to fail the
+        // ingest: the row is safely stored, and the next pass picks it up.
+        if (result != 0) {
+            try {
+                val n = convertForeign(checkBudget = false)
+                if (n > 0) outcome += "; converted to rupees"
+            } catch (e: Exception) {
+                android.util.Log.w("PaisaRepo", "currency conversion failed", e)
+            }
+        }
         dao.addLog(RawLog(ts = ts, sender = sender, body = body, outcome = outcome))
         // The log keeps the last 200 rows. Trimming is a NOT IN subquery over the
         // whole table, so it runs only once the log has grown a slack of 50 past
@@ -377,6 +410,55 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
         if (stored == -1L) return 0 to "already recorded"
         val what = "${p.kind} ${p.amount ?: ""} ${accId ?: "no account"} by ${p.ruleId ?: "no rule"}"
         return if (needsReview) 2 to "needs review: $what" else 1 to "saved: $what"
+    }
+
+    // ------------------------------------------------------------------ currency
+    /**
+     * Converts every foreign charge still counted at its printed number into
+     * rupees, and returns how many it converted.
+     *
+     * The rupee figure comes from the card's own messages when they allow it - the
+     * drop in available limit since the card's previous message is exactly what the
+     * bank billed, markup included - checked against that day's market rate, which
+     * is used on its own otherwise. See [Fx.autoRate]. A row that cannot be priced
+     * (offline) is left as it is and flagged on screen; the next incoming SMS or app
+     * open tries again. A row the user converted or set back to rupees by hand is
+     * never touched: it has a rate, or it is INR.
+     */
+    suspend fun convertForeign(checkBudget: Boolean = true): Int {
+        val rows = dao.unconvertedForeign()
+        if (rows.isEmpty()) return 0
+        val quotes = HashMap<String, FxRates.RateQuote?>()
+        var converted = 0
+        for (t in rows) {
+            val printed = Fx.printed(t) ?: continue
+            val key = FxRates.url(t.currency, t.ts)
+            if (key !in quotes) {
+                if (System.currentTimeMillis() < fxOfflineUntil) break
+                val q = rates(t.currency, t.ts)
+                if (q == null) fxOfflineUntil = System.currentTimeMillis() + FX_OFFLINE_BACKOFF_MS
+                quotes[key] = q
+            }
+            val market = quotes[key]?.rate
+            val billed = t.accountId?.let { acc ->
+                Fx.chargedFromLimit(dao.previousOnAccount(acc, t.ts)?.availableLimit, t.availableLimit)
+            }
+            val rate = Fx.autoRate(printed, billed, market) ?: continue
+            val amount = Balance.round2(printed * rate)
+            if (dao.applyAutoRate(t.id, t.currency, amount, rate) != 1) continue
+            converted++
+            // A subscription marked on this payment snapshotted the printed number.
+            dao.subscriptionForTxn(t.id)?.let { dao.updateSubscription(it.copy(amount = amount)) }
+        }
+        // Spend just went up by the difference, which may cross a budget.
+        if (converted > 0 && checkBudget) {
+            try {
+                dev.piyush.paisa.notify.BudgetChecker.checkAndNotify(ctx, dao)
+            } catch (e: Exception) {
+                android.util.Log.w("PaisaRepo", "budget check failed", e)
+            }
+        }
+        return converted
     }
 
     /** Every write goes through here, so no path can store a contradictory state. */

@@ -19,9 +19,10 @@
          networking API:
            - UpdateChecker.kt: the check for a newer app version. Disable via
              Setup > "Check for updates".
-           - FxRates.kt: one exchange rate, fetched only when the user opens
-             "Change currency" on a transaction. It sends a currency code and a
-             date, never an amount, account or message.
+           - FxRates.kt: the exchange rate for a charge made in another
+             currency, so it can be counted in rupees. Runs only when such a
+             charge exists. It sends a currency code and a date, never an
+             amount, account or message.
          No financial data, SMS content, or transaction history ever leaves the
          phone. -->
     <uses-permission android:name="android.permission.INTERNET" />

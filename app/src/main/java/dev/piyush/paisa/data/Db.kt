@@ -302,6 +302,28 @@ interface PaisaDao {
         currency: String, confidence: Double, needsReview: Boolean, sender: String,
         body: String, status: String, ref: String, outRuleIds: Collection<String>
     ): Long
+    // ------------------------------------------------------------ currency conversion
+    /** Foreign charges still counted at their printed number. See Repo.convertForeign. */
+    @Query("""SELECT * FROM txns WHERE currency != 'INR' AND fxRate IS NULL
+              AND excluded = 0 AND amount IS NOT NULL ORDER BY ts ASC""")
+    suspend fun unconvertedForeign(): List<Txn>
+
+    /** The message just before [ts] on one account - where a card's last stated limit lives. */
+    @Query("""SELECT * FROM txns WHERE accountId = :acc AND ts < :ts AND excluded = 0
+              ORDER BY ts DESC LIMIT 1""")
+    suspend fun previousOnAccount(acc: String, ts: Long): Txn?
+
+    /**
+     * Writes an automatic conversion, only onto a row nobody has converted yet. One
+     * statement, so a conversion the user made by hand - or a second pass racing
+     * this one - is never overwritten. The printed figure is kept from the old
+     * amount when an older row never stored it. Returns rows changed.
+     */
+    @Query("""UPDATE txns SET originalAmount = COALESCE(originalAmount, amount),
+                              amount = :amount, fxRate = :rate
+              WHERE id = :id AND currency = :currency AND fxRate IS NULL""")
+    suspend fun applyAutoRate(id: Long, currency: String, amount: Double, rate: Double): Int
+
     @Query("SELECT * FROM txns WHERE excluded = 0 AND needsReview = 0 ORDER BY ts DESC LIMIT :limit")
     fun recent(limit: Int): Flow<List<Txn>>
     @Query("SELECT * FROM txns WHERE excluded = 0 ORDER BY ts ASC")

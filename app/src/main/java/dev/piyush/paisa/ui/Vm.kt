@@ -189,6 +189,13 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
         } catch (e: Exception) {
             android.util.Log.w("PaisaVm", "backfill failed", e)
         }
+        // Foreign charges saved while the phone was offline, or before this version
+        // could convert them, are priced here - every open, until each has a rate.
+        try {
+            repo.convertForeign()
+        } catch (e: Exception) {
+            android.util.Log.w("PaisaVm", "currency conversion failed", e)
+        }
     }
 
     fun clearMsg() { _snackbarEvent.value = null }

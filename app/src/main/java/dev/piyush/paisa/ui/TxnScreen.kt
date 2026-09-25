@@ -260,7 +260,8 @@ private fun TxnRow(
             // Says so, rather than passing $23.60 off as ₹23.60.
             Fx.isUnconverted(t) -> Column(horizontalAlignment = Alignment.End) {
                 Text(sign + Fx.format(t.currency, Fx.printed(t)), style = figures, color = tint)
-                Text("not in ₹", style = small, color = MaterialTheme.colorScheme.error)
+                // Only while no rate could be fetched - the next SMS or app open retries.
+                Text("not in ₹ yet", style = small, color = MaterialTheme.colorScheme.error)
             }
             else -> Column(horizontalAlignment = Alignment.End) {
                 Text(sign + "₹" + amount(t.amount), style = figures, color = tint)

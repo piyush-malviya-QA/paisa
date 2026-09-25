@@ -33,8 +33,8 @@ object BankParser {
         Rule("HDFC_OB_PAY", "HDFC", Kind.DEBIT, AcctType.BANK, rx("""Paid\s+Rs\.?\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)\s+For:\s*(?<party>.+?)\s+From\s+HDFC\s+Bank\s+A/c\s+[xX]*(?<acc>\d{4,})"""), tier = 10),
         Rule("HDFC_DC_ATM", "HDFC", Kind.DEBIT, AcctType.BANK, rx("""Rs\.?\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)\s+withdrawn\s+from\s+HDFC\s+Bank\s+Card\s+[xX]*(?<acc>\d{4,})\s+at\s+(?<party>.+?)\s+on\s"""), bal = balAvl, viaCard = true, tier = 10),
         Rule("HDFC_DC_ATM2", "HDFC", Kind.DEBIT, AcctType.BANK, rx("""Withdrawn\s+Rs\.?\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)\s+From\s+HDFC\s+Bank\s+Card\s+[xX]*(?<acc>\d{4,})\s+At\s+(?<party>.+?)\s+On\s"""), bal = balPlain, require = rx("""BLOCK\s+DC"""), viaCard = true, tier = 10),
-        Rule("HDFC_DC_SPEND", "HDFC", Kind.DEBIT, AcctType.BANK, rx("""Spent\s+Rs\.?\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)\s+(?:On|From)\s+HDFC\s+Bank\s+Card\s+[xX]*(?<acc>\d{4,})\s+At\s+(?<party>.+?)\s+On\s"""), bal = balPlain, require = rx("""BLOCK\s+DC"""), viaCard = true, tier = 10),
-        Rule("HDFC_DC_SPEND2", "HDFC", Kind.DEBIT, AcctType.BANK, rx("""Rs\.?\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)\s+spent\s+on\s+HDFC\s+Bank\s+Card\s+[xX]*(?<acc>\d{4,})\s+at\s+(?<party>.+?)\s+on\s"""), bal = balPlain, require = rx("""BLOCK\s+DC"""), viaCard = true, tier = 10),
+        Rule("HDFC_DC_SPEND", "HDFC", Kind.DEBIT, AcctType.BANK, rx("""Spent\s+(?<cur>INR|Rs\.?|(?<![A-Za-z])(?:USD|EUR|GBP|SGD|AUD|CAD|CHF|JPY|HKD|THB|MYR|NZD))\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)\s+(?:On|From)\s+HDFC\s+Bank\s+Card\s+[xX]*(?<acc>\d{4,})\s+At\s+(?<party>.+?)\s+On\s"""), bal = balPlain, require = rx("""BLOCK\s+DC"""), viaCard = true, tier = 10),
+        Rule("HDFC_DC_SPEND2", "HDFC", Kind.DEBIT, AcctType.BANK, rx("""(?<cur>INR|Rs\.?|(?<![A-Za-z])(?:USD|EUR|GBP|SGD|AUD|CAD|CHF|JPY|HKD|THB|MYR|NZD))\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)\s+spent\s+on\s+HDFC\s+Bank\s+Card\s+[xX]*(?<acc>\d{4,})\s+at\s+(?<party>.+?)\s+on\s"""), bal = balPlain, require = rx("""BLOCK\s+DC"""), viaCard = true, tier = 10),
         Rule("KOTAK_UPI_OUT", "KOTAK", Kind.DEBIT, AcctType.BANK, rx("""Sent\s+Rs\.?\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)\s+from\s+Kotak\s+Bank\s+A/?[Cc]\s+[xX]*(?<acc>\d{4,})\s+to\s+(?<party>.+?)\s+on\s"""), tier = 10),
         Rule("KOTAK_UPI_IN", "KOTAK", Kind.CREDIT, AcctType.BANK, rx("""Received\s+Rs\.?\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)\s+in\s+your\s+Kotak\s+Bank\s+A/?[Cc]\s+[xX]*(?<acc>\d{4,})\s+from\s+(?<party>.+?)\s+on\s"""), tier = 10),
         Rule("KOTAK_NACH_IN", "KOTAK", Kind.CREDIT, AcctType.BANK, rx("""INR\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)\s+is\s+credited\s+to\s+your\s+Account\s+[xX]*(?<acc>\d{4,})\s+on\s+\S+\s+towards\s+(?<party>.+?)\s+Kotak"""), tier = 10),
@@ -42,7 +42,7 @@ object BankParser {
         Rule("KOTAK_EMI_DR", "KOTAK", Kind.DEBIT, AcctType.BANK, rx("""INR\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)\s+is\s+debited\s+from\s+Kotak\s+Bank\s+A/c\s+[xX]*(?<acc>\d{4,})\s+towards\s+(?<party>.{1,60})"""), tier = 10),
         Rule("KOTAK_EMI_DR2", "KOTAK", Kind.DEBIT, AcctType.BANK, rx("""Amount\s+of\s+Rs\.?\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)\s+has\s+been\s+debited\s+from\s+your\s+Kotak\s+bank\s+account\s+[xX]*(?<acc>\d{4,})\s+on\s+\S+\s+towards\s+(?<party>.{1,60})"""), tier = 10),
         Rule("KOTAK_PG_DR", "KOTAK", Kind.DEBIT, AcctType.BANK, rx("""Rs\.?\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)\s+debited\s+from\s+A/C\s+[xX]*(?<acc>\d{4,})\s+via\s+Kotak\s+Bank\s+(?<party>PG)"""), tier = 10),
-        Rule("KOTAK_DC_SPEND", "KOTAK", Kind.DEBIT, AcctType.BANK, rx("""Rs\.?\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)\s+spent\s+(?:on|using)\s+Kotak\s+Bank\s+Debit\s+Card\s+[xX]*(?<acc>\d{4,})\s+(?:at|on)\s+(?<party>.+?)\s+on\s"""), bal = balAvl, viaCard = true, tier = 10),
+        Rule("KOTAK_DC_SPEND", "KOTAK", Kind.DEBIT, AcctType.BANK, rx("""(?<cur>INR|Rs\.?|(?<![A-Za-z])(?:USD|EUR|GBP|SGD|AUD|CAD|CHF|JPY|HKD|THB|MYR|NZD))\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)\s+spent\s+(?:on|using)\s+Kotak\s+Bank\s+Debit\s+Card\s+[xX]*(?<acc>\d{4,})\s+(?:at|on)\s+(?<party>.+?)\s+on\s"""), bal = balAvl, viaCard = true, tier = 10),
         Rule("UCO_DR", "UCO", Kind.DEBIT, AcctType.BANK, rx("""A/c\s+[xX]*(?<acc>\d{4,})\s+Debited\s+with\s+Rs\.?\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)"""), bal = balAvl, tier = 10),
         Rule("UCO_CR", "UCO", Kind.CREDIT, AcctType.BANK, rx("""A/c\s+[xX]*(?<acc>\d{4,})\s+Credited\s+with\s+Rs\.?\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)"""), bal = balAvl, tier = 10),
         Rule("UCO_DR2", "UCO", Kind.DEBIT, AcctType.BANK, rx("""UCO\s+Bank\s+[Aa]/c\s+[xX]*(?<acc>\d{4,})\s+(?:has\s+been\s+Debited\s+with|is\s+debited\s+with)\s+Rs\.?\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)"""), bal = balAvl, tier = 10),
@@ -97,7 +97,7 @@ object BankParser {
             if (stated == null && r.bal != null) stated = grab(r.bal, text, "bal")
             val avl = r.avl?.let { grab(it, text, "avl") }
 
-            val cur = if (g(m, "cur")?.uppercase()?.startsWith("USD") == true) "USD" else "INR"
+            val cur = currencyOf(g(m, "cur"))
             val party = g(m, "party")?.trim()
                 ?.replace(Regex("""\s{2,}"""), " ")?.take(60)?.ifBlank { null }
 
@@ -150,7 +150,7 @@ object BankParser {
                 val stated = grab(balAvl, text, "bal") ?: grab(balPlain, text, "bal")
                 return Parsed("GENERIC", bank, kind,
                     if (isCard) AcctType.CARD else AcctType.BANK,
-                    acc4, num(g(am, "amt")), "INR", stated,
+                    acc4, num(g(am, "amt")), currencyOf(g(am, "cur")), stated,
                     grab(avlLimit, text, "avl"), null, viaCard,
                     if (acc4 != null) 0.7 else 0.45, true)
             }

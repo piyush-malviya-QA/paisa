@@ -91,6 +91,17 @@ class FxTest {
     }
 
     @Test
+    fun autoRatePrefersTheCardsFigureWhenItIsPlausible() {
+        // ₹2,262.40 billed for $23.60 is 95.86 - within a markup of the 95.88 market rate.
+        assertEquals(2262.40 / 23.60, Fx.autoRate(23.60, 2262.40, 95.88)!!, 1e-9)
+        // A drop worth 3x the market rate is not this charge.
+        assertEquals(95.88, Fx.autoRate(23.60, 6800.0, 95.88)!!, 0.0)
+        assertEquals(95.88, Fx.autoRate(23.60, null, 95.88)!!, 0.0)
+        // No market rate: nothing to check the card's figure against, so wait.
+        assertNull(Fx.autoRate(23.60, 2262.40, null))
+    }
+
+    @Test
     fun aConvertedCardSpendCountsInRupees() {
         val card = Account("ICICI:7008:CARD", "ICICI", "7008", TYPE_CARD, "ICICI card", creditLimit = 200000.0)
         val before = usdRow().copy(availableLimit = null)
