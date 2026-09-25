@@ -19,6 +19,7 @@ _g_credit = re.compile(G_CREDIT, re.I)
 _g_amount = re.compile(G_AMOUNT, re.I)
 _g_account = re.compile(G_ACCOUNT, re.I)
 _g_card = re.compile(G_CARD_HINT, re.I)
+_g_debit_card = re.compile(G_DEBIT_CARD_HINT, re.I)
 _bal_avl = re.compile(BAL_AVL, re.I)
 _bal_plain = re.compile(BAL_PLAIN, re.I)
 _avl_limit = re.compile(AVL_LIMIT, re.I)
@@ -136,11 +137,19 @@ def bank_parser_parse(sender, body, ts=None):
             if bm: bal = num(bm.group('bal'))
             avm = _avl_limit.search(text)
             acc4 = last4(ac.group('acc')) if ac else None
+            # An explicit "debit card" mention is a debit/ATM card tied to a real
+            # account, same as the named HDFC_DC_*/KOTAK_DC_* rules - mark it
+            # via_card so autoLinkCards() can still fold it into the real account
+            # even though no specific rule recognised the wording. Narrower than
+            # "any Card-shaped match": a real credit card can also be captured via
+            # a bare "Card no. XXNNNN" that never says "credit card" either, and
+            # must stay its own account.
+            via_card = bool(not is_card and _g_debit_card.search(text))
             conf = 0.7 if acc4 else 0.45
             return dict(rule='GENERIC', bank=bank, kind=kind, acct=acct, last4=acc4,
                         amount=num(am.group('amt')), currency='INR', balance=bal,
                         avl_limit=num(avm.group('avl')) if avm else None,
-                        party=None, via_card=False, confidence=conf, ts=ts,
+                        party=None, via_card=via_card, confidence=conf, ts=ts,
                         body=body, generic=True)
 
     return dict(rule=None, bank=bank, kind='UNKNOWN', acct=None, last4=None,

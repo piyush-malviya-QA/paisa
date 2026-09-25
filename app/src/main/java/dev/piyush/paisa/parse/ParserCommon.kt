@@ -77,9 +77,11 @@ object BankSenders {
         "SBIPSG" to "SBI",
         "SBIBNK" to "SBI",
         "SBICRD" to "SBICARD",
+        "MYSBIC" to "SBICARD",
         "AXISBK" to "AXIS",
         "AXISBN" to "AXIS",
         "AXIS" to "AXIS",
+        "IDFCTS" to "IDFC",
     )
 
     /** The banks this parser recognises, offered when adding an account by hand. */
@@ -131,6 +133,9 @@ internal val noise = listOf(
     """Loan Acc .* closed|IT Refund""",
     """value your relationship|part payment clause|interaction experience""",
     """received today for processing|ASBA application""",
+    """credited to Beneficiary""",
+    """outstanding.{0,300}ignore if already paid""",
+    """there is a credit balance of""",
 ).map { rx(it) }
 
 internal val keepOverride = listOf(
@@ -144,10 +149,11 @@ internal val balPlain = rx("""\bBal\.?[:\s]*(?:INR|Rs)?\.?\s*(?<bal>-?\d[\d,]*(?
 internal val avlLimit = rx("""(?:Avl|Available)\.?\s*(?:Limit|Lmt|LIMIT)\s*(?:IS)?[:\s]*(?:INR|Rs)?\.?\s*(?<avl>-?\d[\d,]*(?:\.\d{1,2})?)""")
 internal val refPat = rx("""(?:UTR(?:\s*Ref)?|Txn\s*No|Transaction\s*No|RRN)\.?\s*:?\s*(?<ref>[A-Za-z0-9]{3,}(?:[-/][A-Za-z0-9]{2,}){0,3})(?![A-Za-z0-9])""")
 internal val gDebit = rx("""\b(debited|debit|spent|sent|withdrawn|paid|deducted|purchase|transferred)\b""")
-internal val gCredit = rx("""\b(credited|credit|received|deposited|refund|reversal)\b""")
+internal val gCredit = rx("""\b(credited|credit(?!\s*card)|received|deposited|refund|reversal)\b""")
 internal val gAmount = rx("""(?:INR|Rs|USD)\.?\s*(?<amt>\d[\d,]*(?:\.\d{1,2})?)""")
 internal val gAccount = rx("""(?:A/[Cc]|AC|a/c|Acct|Account|Card|card)\s*(?:No\.?|ending(?:\s+with)?)?\s*[*xX#]{1,}\s*(?<acc>\d{4,})""")
 internal val gCard = rx("""credit\s*card|BLOCK\s+CC""")
+internal val gDebitCard = rx("""debit\s*card""")
 
 internal fun num(s: String?): Double? =
     s?.replace(",", "")?.trim()?.toDoubleOrNull()

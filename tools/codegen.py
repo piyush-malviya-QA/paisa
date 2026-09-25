@@ -181,7 +181,8 @@ cw('internal val gDebit = rx(%s)' % kstr(R.G_DEBIT))
 cw('internal val gCredit = rx(%s)' % kstr(R.G_CREDIT))
 cw('internal val gAmount = rx(%s)' % kstr(R.G_AMOUNT))
 cw('internal val gAccount = rx(%s)' % kstr(R.G_ACCOUNT))
-cw('internal val gCard = rx(%s)\n' % kstr(R.G_CARD_HINT))
+cw('internal val gCard = rx(%s)' % kstr(R.G_CARD_HINT))
+cw('internal val gDebitCard = rx(%s)\n' % kstr(R.G_DEBIT_CARD_HINT))
 
 cw(r'''internal fun num(s: String?): Double? =
     s?.replace(",", "")?.trim()?.toDoubleOrNull()
@@ -370,11 +371,19 @@ bw(r'''        }
                     else -> Kind.CREDIT
                 }
                 val acc4 = last4(gAccount.find(text)?.let { g(it, "acc") })
+                // An explicit "debit card" mention is a debit/ATM card tied to a
+                // real account, same as the named HDFC_DC_*/KOTAK_DC_* rules -
+                // mark it viaCard so autoLinkCards() can still fold it into the
+                // real account even though no specific rule recognised the
+                // wording. Narrower than "any Card-shaped match": a real credit
+                // card can also be captured via a bare "Card no. XXNNNN" that
+                // never says "credit card" either, and must stay its own account.
+                val viaCard = !isCard && gDebitCard.containsMatchIn(text)
                 val stated = grab(balAvl, text, "bal") ?: grab(balPlain, text, "bal")
                 return Parsed("GENERIC", bank, kind,
                     if (isCard) AcctType.CARD else AcctType.BANK,
                     acc4, num(g(am, "amt")), "INR", stated,
-                    grab(avlLimit, text, "avl"), null, false,
+                    grab(avlLimit, text, "avl"), null, viaCard,
                     if (acc4 != null) 0.7 else 0.45, true)
             }
         }

@@ -12,8 +12,9 @@ BANK_TAGS = [
     ('ICICIT', 'ICICI'), ('ICICIB', 'ICICI'), ('ICICIN', 'ICICI'), ('ICICI', 'ICICI'),
     ('UCOBNK', 'UCO'), ('UCOBK', 'UCO'),
     ('SBIINB', 'SBI'), ('SBIUPI', 'SBI'), ('CBSSBI', 'SBI'), ('ATMSBI', 'SBI'),
-    ('SBIPSG', 'SBI'), ('SBIBNK', 'SBI'), ('SBICRD', 'SBICARD'),
+    ('SBIPSG', 'SBI'), ('SBIBNK', 'SBI'), ('SBICRD', 'SBICARD'), ('MYSBIC', 'SBICARD'),
     ('AXISBK', 'AXIS'), ('AXISBN', 'AXIS'), ('AXIS', 'AXIS'),
+    ('IDFCTS', 'IDFC'),
 ]
 
 NOISE = [
@@ -48,6 +49,21 @@ NOISE = [
     r'Loan Acc .* closed|IT Refund',
     r'value your relationship|part payment clause|interaction experience',
     r'received today for processing|ASBA application',
+    # A NEFT-completion notice names the money's destination, not the phone
+    # owner's own balance. Without this, the generic fallback reads "credited
+    # to Beneficiary AC NO. XXNNNN" as if XXNNNN were the user's own account
+    # and invents a phantom account for whoever they paid.
+    r'credited to Beneficiary',
+    # SBI Card's "outstanding ... Ignore if already paid" dunning reminders
+    # fire the generic direction-detector's bare "paid" on the disclaimer, not
+    # a real payment. Scoped to "outstanding ... ignore if already paid"
+    # together (not the bare disclaimer alone) because a real due-date
+    # statement - e.g. Axis's AXIS_CC_DUE - can carry the same "Ignore if
+    # already paid" boilerplate without ever mentioning "outstanding".
+    r'outstanding.{0,300}ignore if already paid',
+    # A monthly "credit balance available" restatement is the same
+    # informational amount repeating every month, not a new payment.
+    r'there is a credit balance of',
 ]
 KEEP_OVERRIDE = [r'having balance Rs', r'Statement is sent', r'Amt Due']
 
@@ -209,6 +225,20 @@ BANK_RULES = [
  ('SBI_CR','SBI','CREDIT','BANK',
   r'A/?C\s+[xX]*'+ACC+r'\s+Credited\s+INR\s*'+AMT,{'bal':BAL_AVL}),
 
+ # ---------------------------------------------------------------- SBI Card
+ # "...basis your Auto Debit request, your SBI Card outstanding of Rs.X will
+ # get deducted on payment due date..." - a future-tense reminder, not a
+ # completed debit. There's no UTR to pair it against the message that later
+ # confirms the actual payment (SBICARD_PAY_AUTODEBIT, in CARD_RULES), so
+ # unlike HDFC's RTGS pair this can't be a provisional/confirms match - it
+ # can only ever be parked, never auto-resolved. Quarantining it here (the
+ # same "never guess" net HDFC_RTGS_QUARANTINE uses) is what stops the
+ # generic fallback from reading "will get deducted" as an already-completed
+ # DEBIT.
+ ('SBICARD_AUTODEBIT_DUE','SBICARD','UNKNOWN','BANK',
+  r'SBI\s+Card\s+outstanding\s+of\s+Rs\.?\s*\d[\d,.]*\s+will\s+get\s+deducted\s+on\s+payment\s+due\s+date',
+  {'quarantine':True}),
+
  # ---------------------------------------------------------------- ICICI
  ('ICICI_DR','ICICI','DEBIT','BANK',
   r'(?:Acct|A/c|Account)\s+[xX]*'+ACC+r'\s+debited\s+(?:with|for)\s+(?:INR|Rs)\.?\s*'+AMT,{'bal':BAL_AVL}),
@@ -217,6 +247,33 @@ BANK_RULES = [
  ('ICICI_FASTAG','ICICI','DEBIT','FASTAG',
   r'Rs\.?\s*'+AMT+r'\s+paid\s+at\s+(?P<party>.+?)\s+for\s+\w+\s+on\s.*?ICICI\s+Bank\s+FASTag',
   {'bal':BAL_PLAIN,'fastag':True}),
+
+ # ---------------------------------------------------------------- Axis
+ # "INR 26.00 debited A/c no. XX0680 28-06-26, 14:23:22 UPI/P2M/654530038402/
+ # NEW SILVER PAN SHOP Not you? SMS BLOCKUPI Cust ID to ... Axis Bank"
+ ('AXIS_UPI_DEBIT','AXIS','DEBIT','BANK',
+  r'INR\s*'+AMT+r'\s+debited\s+A/c\s+no\.?\s+[xX]*'+ACC+r'\s+\S+,\s+\S+\s+UPI/(?:P2A|P2M)/\d+/(?P<party>.+?)\s+Not\s+you',{}),
+ # Credit wording carries a trailing "- Axis Bank" the debit form doesn't
+ # (which is what tells the two apart), preceded by either "/<bank
+ # code>/UPI" or "/<bank name>" depending on which Axis SMS revision sent
+ # it - the party capture only needs to stop at the first "/" either way.
+ ('AXIS_UPI_CREDIT','AXIS','CREDIT','BANK',
+  r'INR\s*'+AMT+r'\s+credited\s+A/c\s+no\.?\s+[xX]*'+ACC+r'\s+\S+,\s+\S+\s+IST\s+UPI/(?:P2A|P2M)/\d+/(?P<party>[^/]+?)/.*?-\s*Axis\s+Bank',{}),
+ # Non-UPI internal fund transfer credit ("Info - IFT/...") and a UPI credit
+ # adjustment ("Info - UPI/CRADJ/...") share the same surrounding sentence;
+ # neither names a party.
+ ('AXIS_IFT_CREDIT','AXIS','CREDIT','BANK',
+  r'INR\s*'+AMT+r'\s+credited\s+to\s+A/c\s+no\.?\s+[xX]*'+ACC+r'\s+on\s+\S+\s+at\s+\S+\s+IST\.\s+Info\s+-\s+',{}),
+ # A newer, newline-separated Axis template: "Debit INR X\nAxis Bank A/c
+ # XX0680\n<date> <time>\n<description>\nWhatsApp BAL to ...". Covers plain
+ # UPI-less debits (GST/annual fee charges) and the account-side leg of
+ # paying down a linked Axis credit card ("CreditCard Payment XX 6302") -
+ # the latter is money leaving the BANK account, not a card's own balance,
+ # so it must not be typed CARD (gCard's "credit\\s*card" would otherwise
+ # misread "CreditCard Payment" as one via the generic fallback).
+ ('AXIS_DEBIT_NL','AXIS','DEBIT','BANK',
+  r'Debit\s+INR\s*'+AMT+r'\s+Axis\s+Bank\s+A/c\s+[xX]*'+ACC+r'\s+\S+\s+\S+\s+(?P<party>.+?)\s+WhatsApp',{}),
+
 # ---- late-found formats
  ('KOTAK_DC_SPEND2','KOTAK','DEBIT','BANK',
   r"You've\s+spent\s+Rs\.?\s*"+AMT+r'\s+thru\s+Kotak\s+Bank\s+Debit\s+Card\s+[xX]*'+ACC+r'\s+at\s+(?P<party>.+?)\s+on\s',
@@ -267,13 +324,71 @@ CARD_RULES = [
   {'avl':AVL_LIMIT}),
  ('HDFC_CC_REVERSED','HDFC','CARD_REFUND','CARD',
   r'Transaction\s+Reversed!\s*On\s+HDFC\s+Bank\s+CREDIT\s+Card\s+[xX]*'+ACC+r'\s+Amt:\s*Rs\.?\s*'+AMT+r'\s+By\s+(?P<party>.+?)\s+On\s',{}),
+
+ # ---------------------------------------------------------------- Axis
+ # "Spent Card no. XX6302 INR 1369.86 04-12-24 12:42:12 AIRTEL PAYM Avl Lmt
+ # INR 47040.14 SMS BLOCK 6302 to ..."
+ ('AXIS_CC_SPEND','AXIS','CARD_SPEND','CARD',
+  r'Spent\s+Card\s+no\.?\s+[xX]*'+ACC+r'\s+INR\s*'+AMT+r'\s+\S+\s+\S+\s+(?P<party>.+?)\s+Avl\s+Lmt',
+  {'avl':AVL_LIMIT}),
+ ('AXIS_CC_DUE','AXIS','CARD_STATEMENT','CARD',
+  r'Payment\s+of\s+INR\s*'+AMT+r'\s+for\s+Axis\s+Bank\s+Credit\s+Card\s+no\.?\s+[xX]*'+ACC+r'\s+is\s+due\s+on',{}),
+ ('AXIS_CC_STMT','AXIS','CARD_STATEMENT','CARD',
+  r'Statement\s+for\s+your\s+Axis\s+Bank\s+Credit\s+Card\s+[xX]*'+ACC+r'\s+of\s+INR\s*'+AMT+r'\s+has\s+been\s+generated',{}),
+
+ # ---------------------------------------------------------------- SBI Card
+ # SBI Card's own wording never puts a mask character directly before the
+ # digits it reveals (e.g. "ending 8143", not "ending XX8143"), and often
+ # reveals only the last two ("ending 43"). None of these can use the shared
+ # ACC fragment (which requires a mask char before 4+ digits); a 2-digit
+ # capture still resolves to no usable last4 via last4()'s own length floor,
+ # so accepting it here costs nothing and captures kind/amount/party
+ # correctly wherever SBI Card happens to reveal all four digits.
+ ('SBICARD_SPEND','SBICARD','CARD_SPEND','CARD',
+  r'Rs\.?\s*'+AMT+r'\s+spent\s+on\s+your\s+SBI\s+Credit\s+Card\s+ending\s+[xX]*(?P<acc>\d{2,})\s+at\s+(?P<party>.+?)\s+on\s',{}),
+ ('SBICARD_PAY_AUTOSWEEP','SBICARD','CARD_PAYMENT','CARD',
+  r'received\s+payment\s+of\s+Rs\.?\s*'+AMT+r'\s+via\s+Auto\s+Sweep\s+and\s+it\s+has\s+been\s+credited\s+to\s+your\s+SBI\s+Credit\s+Card\s+ending\s+[xX]*(?P<acc>\d{2,})\s+on\s',{}),
+ # The completion half of the auto-debit reminder (see SBICARD_AUTODEBIT_DUE
+ # below in BANK_RULES) - stands on its own since there's no UTR to pair the
+ # two messages on.
+ ('SBICARD_PAY_AUTODEBIT','SBICARD','CARD_PAYMENT','CARD',
+  r'received\s+payment\s+of\s+Rs\.?\s*'+AMT+r'\s+via\s+Auto\s+Debit\s+for\s+your\s+SBI\s+Card\s+no\s+[xX]*(?P<acc>\d{2,})\s+on\s',{}),
+ ('SBICARD_PAY_UPI','SBICARD','CARD_PAYMENT','CARD',
+  r'received\s+payment\s+of\s+Rs\.?\s*'+AMT+r'\s+via\s+UPI\s+&\s+the\s+same\s+has\s+been\s+credited\s+to\s+your\s+SBI\s+Credit\s+Card',
+  {'avl':AVL_LIMIT}),
+ ('SBICARD_PAY_PROCESSED','SBICARD','CARD_PAYMENT','CARD',
+  r'Dear\s+SBI\s+Cardholder,\s+payment\s+of\s+Rs\.?\s*'+AMT+r'\s+for\s+your\s+SBI\s+Credit\s+Card\s+has\s+been\s+successfully\s+processed',{}),
+ # A real rule here (instead of leaning on KEEP_OVERRIDE's "Amt Due" rescue +
+ # the generic fallback) is what stops "If not received" (about the e-mail)
+ # from being misread as the direction verb, and the due amount from being
+ # misread as a payment.
+ ('SBICARD_CC_DUE','SBICARD','CARD_STATEMENT','CARD',
+  r'E-statement\s+of\s+SBI\s+Credit\s+Card\s+ending\s+[xX]*(?P<acc>\d{2,})\s+dated\s+\S+\s+has\s+been\s+mailed.*?Total\s+Amt\s+Due\s+Rs\s*'+AMT,{}),
 ]
 
 # ---------------------------------------------------------------- generic fallback
 # Runs only when no template matched. Keeps the app working when a bank silently
 # changes its wording, which is the normal failure mode for SMS parsers.
+#
+# The bare "credit" alternative exists for phrasing like "a credit of Rs.X",
+# but it must not fire on the product name "Credit Card" - a purely
+# promotional message ("...your SBI Credit Card xx8143 Trxn...") has no
+# transaction in it at all, and would otherwise be read as money moving and
+# spawn a phantom account for that card. "debit" gets no such guard: unlike
+# "credit", it is how real debit-card transactions are narrated with no other
+# verb at all (e.g. "...by SBI Debit Card X4267 done at...") - excluding it
+# would silently drop those into Kind.UNKNOWN instead.
 G_DEBIT = r'\b(debited|debit|spent|sent|withdrawn|paid|deducted|purchase|transferred)\b'
-G_CREDIT = r'\b(credited|credit|received|deposited|refund|reversal)\b'
+G_CREDIT = r'\b(credited|credit(?!\s*card)|received|deposited|refund|reversal)\b'
 G_AMOUNT = r'(?:INR|Rs|USD)\.?\s*(?P<amt>\d[\d,]*(?:\.\d{1,2})?)'
 G_ACCOUNT = r'(?:A/[Cc]|AC|a/c|Acct|Account|Card|card)\s*(?:No\.?|ending(?:\s+with)?)?\s*[*xX#]{1,}\s*(?P<acc>\d{4,})'
 G_CARD_HINT = r'credit\s*card|BLOCK\s+CC'
+# A bank-account message that explicitly says "debit card" (e.g. "withdrawn ...
+# On HDFC Bank Debit Card xxNNNN", "... by SBI Debit Card XNNNN done at ...")
+# is a debit/ATM card tied to a real account, same shape as the named
+# HDFC_DC_*/KOTAK_DC_* rules. It is deliberately narrower than "any generic
+# match keyed off the word Card" - a real credit card can also be captured via
+# a bare "Card no. XXNNNN" wording that never says "credit card" (so it isn't
+# caught by G_CARD_HINT either), and that must stay its own standalone
+# account, not get silently folded away as if it were a debit card.
+G_DEBIT_CARD_HINT = r'debit\s*card'

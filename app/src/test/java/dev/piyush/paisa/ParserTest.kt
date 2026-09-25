@@ -1,5 +1,6 @@
 package dev.piyush.paisa
 
+import dev.piyush.paisa.parse.AcctType
 import dev.piyush.paisa.parse.BankParser
 import dev.piyush.paisa.parse.CardParser
 import dev.piyush.paisa.parse.Kind
@@ -258,6 +259,74 @@ class ParserTest {
         assertNull(parse("JM-PHONPE-S", "Sent Rs.30.00 from your account"))  // not a bank sender
     }
 
+    // ---- regressions for the phantom-account bugs found via a real inbox export ----
+
+    @Test
+    fun creditCardEmiOfferIsNotReadAsAPayment() {
+        // Purely promotional: no money moves. The bare "credit" in "Credit
+        // Card" used to be read as the transaction verb, inventing a
+        // CARD_PAYMENT (and a phantom account) out of an EMI-conversion offer.
+        // BankParser's catch-all still answers (this sender/wording isn't
+        // noise), but it must fall all the way to the UNKNOWN sentinel with no
+        // account, not guess a payment.
+        val p = parse(
+            "AD-SBICRD-P",
+            "Enjoy Zero Processing Fee on Flexipay EMI! Simply convert your SBI " +
+                "Credit Card xx9999 Trxn. of the combined value of Rs. 33,765.05 " +
+                "done on 29 MAY'26 into EMIs for 24 months or more at reduced rate " +
+                "of interest. For all other tenures, the Processing Fee will be 1% " +
+                "or Rs. 2,000, whichever is less."
+        )!!
+        assertEquals(Kind.UNKNOWN, p.kind)
+        assertNull(p.last4)
+    }
+
+    @Test
+    fun beneficiaryAccountIsNotMistakenForYourOwn() {
+        // Names the RECIPIENT's masked account, not the phone owner's. Used to
+        // be captured as if it were one of the user's own accounts.
+        val p = parse(
+            "JX-SBIPSG-S",
+            "Dear Customer, Your NEFT of Rs 25,000.00 with UTR SBIN426007016101 " +
+                "DTD 07/01/2026 credited to Beneficiary AC NO. XX0099 at NGSB0000005 " +
+                "on 07/01/2026 at 05:31 PM.-SBI"
+        )
+        assertNull(p)
+    }
+
+    @Test
+    fun unseenDebitCardWordingIsMarkedViaCard() {
+        // Neither HDFC_DC_ATM nor HDFC_DC_ATM2 matches this exact word order, so
+        // it falls to the generic fallback. It must still be flagged viaCard, or
+        // autoLinkCards() can never fold this card into the real bank account -
+        // it stands alone as a duplicate account forever.
+        val p = parse(
+            "JM-HDFCBK-S",
+            "You've withdrawn Rs.400 On HDFC Bank Debit Card xx7777 At CAMP ROAD " +
+                "On 2023-12-13:14:28:45 Avl bal: Rs.2712.99"
+        )!!
+        assertTrue("must come from the generic extractor", p.generic)
+        assertEquals(AcctType.BANK, p.acctType)
+        assertEquals("7777", p.last4)
+        assertTrue("must be marked as a card, so it folds into the bank account", p.viaCard)
+    }
+
+    @Test
+    fun bareCardNumberCreditCardStaysItsOwnAccount() {
+        // A real credit card can be captured via a bare "Card no. XXNNNN" that
+        // never says "credit card" either, so it can't be told apart from a
+        // debit card by wording alone here. It must NOT be marked viaCard, or
+        // autoLinkCards() would silently fold a genuine, separate credit card
+        // (its own limit and statement) into the checking account.
+        val p = parse(
+            "AD-AXISBK-S",
+            "Spent Card no. XX5555 INR 1369.86 04-12-24 12:42:12 SOME MERCHANT " +
+                "Avl Lmt INR 47040.14 SMS BLOCK 5555 to 919951860002, if not you"
+        )!!
+        assertEquals("5555", p.last4)
+        assertFalse("a bare Card-no. match must not be assumed to be a debit card", p.viaCard)
+    }
+
     // ------------------------------------------------------------ RTGS, the three real messages
 
     private val rtgsInitiated =
@@ -370,5 +439,175 @@ class ParserTest {
         val p = parse("VM-HDFCBK-S",
             "Sent Rs.500.00 From HDFC Bank A/C x1111 To SOMEONE On 01-01-26")!!
         assertNull(p.transferRef)
+    }
+
+    // ------------------------------------------------------------ Axis, dedicated rules
+    // Axis previously had no named rules at all - every message fell to the generic
+    // fallback, which never captures a party name. These pin down real Axis wording.
+
+    @Test
+    fun axisUpiDebitCapturesParty() {
+        val p = parse("AD-AXISBK-S",
+            "INR 26.00 debited A/c no. XX1234 28-06-26, 14:23:22 UPI/P2M/654530038402/" +
+                "NEW SILVER PAN SHOP Not you? SMS BLOCKUPI Cust ID to 919951860002 Axis Bank")!!
+        assertEquals("AXIS_UPI_DEBIT", p.ruleId)
+        assertEquals(Kind.DEBIT, p.kind)
+        assertEquals("1234", p.last4)
+        assertEquals(26.0, p.amount!!, 0.001)
+        assertEquals("NEW SILVER PAN SHOP", p.party)
+    }
+
+    @Test
+    fun axisUpiCreditCapturesPartyAcrossBothSmsRevisions() {
+        // Older revision: party then "/<bank code>/UPI - Axis Bank".
+        val old = parse("AX-AXISBK-S",
+            "INR 7.36 credited A/c no. XX1234 23-08-26, 22:01:55 IST " +
+                "UPI/P2A/623599030786/ONKAR SHR/SBIN/UPI - Axis Bank")!!
+        assertEquals("AXIS_UPI_CREDIT", old.ruleId)
+        assertEquals(Kind.CREDIT, old.kind)
+        assertEquals("1234", old.last4)
+        assertEquals("ONKAR SHR", old.party)
+
+        // Newer revision: party then "/<bank name> - Axis Bank", no trailing "/UPI".
+        val new = parse("AD-AXISBK-S",
+            "INR 27088.00 credited\nA/c no. XX1234\n14-10-25, 10:43:27 IST\n" +
+                "UPI/P2A/528762062572/ONKAR SHR/State Ban - Axis Bank")!!
+        assertEquals("AXIS_UPI_CREDIT", new.ruleId)
+        assertEquals("ONKAR SHR", new.party)
+    }
+
+    @Test
+    fun axisIftCreditCoversNonUpiAndUpiAdjustmentInfoLines() {
+        val ift = parse("AX-AXISBK-S",
+            "INR 18642.00 credited to A/c no. XX1234 on 30-04-26 at 19:05:46 IST. " +
+                "Info - IFT/CB0128317065/500020260. Chk Bal https://ccm.axis.bank.in/x - Axis Bank")!!
+        assertEquals("AXIS_IFT_CREDIT", ift.ruleId)
+        assertEquals("1234", ift.last4)
+        assertEquals(18642.0, ift.amount!!, 0.001)
+
+        val cradj = parse("AD-AXISBK-S",
+            "INR 2.00 credited to A/c no. XX1234 on 13-05-25 at 18:40:18 IST. " +
+                "Info - UPI/CRADJ/513122106019/12.. Chk Bal https://ccm.axbk.in/x - Axis Bank")!!
+        assertEquals("AXIS_IFT_CREDIT", cradj.ruleId)
+    }
+
+    @Test
+    fun axisDebitNlLineFormatIsBankNotCard() {
+        // "CreditCard Payment" in the description line is the BANK account's own
+        // side of paying down a linked credit card - gCard's "credit\s*card" would
+        // otherwise misread this as the card's own balance via the generic fallback.
+        val p = parse("AD-AXISBK-S",
+            "Debit INR 319.00\nAxis Bank A/c XX1234\n02-02-26 19:59:47\n" +
+                "CreditCard Payment XX 5678\nWhatsApp BAL to 917036165000\n" +
+                "Not You? SMS BLOCKALL CustID to 919951860002")!!
+        assertEquals("AXIS_DEBIT_NL", p.ruleId)
+        assertEquals(Kind.DEBIT, p.kind)
+        assertEquals(AcctType.BANK, p.acctType)
+        assertEquals("1234", p.last4)
+        assertEquals(319.0, p.amount!!, 0.001)
+    }
+
+    @Test
+    fun axisCreditCardSpendAndStatementAreRead() {
+        val spend = parse("AD-AXISBK-S",
+            "Spent Card no. XX5678 INR 1369.86 04-12-24 12:42:12 AIRTEL PAYM " +
+                "Avl Lmt INR 47040.14 SMS BLOCK 5678 to 919951860002, if not you")!!
+        assertEquals("AXIS_CC_SPEND", spend.ruleId)
+        assertEquals(Kind.CARD_SPEND, spend.kind)
+        assertEquals("5678", spend.last4)
+        assertEquals("AIRTEL PAYM", spend.party)
+        assertEquals(47040.14, spend.availableLimit!!, 0.001)
+
+        val due = parse("AX-AXISBK-S",
+            "Payment of INR 3658.86 for Axis Bank Credit Card no. XX5678 is due on " +
+                "01-02-25 with minimum amount due of INR 652. Ignore if already paid.")!!
+        assertEquals("AXIS_CC_DUE", due.ruleId)
+        assertEquals(Kind.CARD_STATEMENT, due.kind)
+
+        val stmt = parse("TM-AXISBK-S",
+            "Statement for your Axis Bank Credit Card XX5678 of INR 3658.86 has been " +
+                "generated with due date 01-02-25. View the transactions.")!!
+        assertEquals("AXIS_CC_STMT", stmt.ruleId)
+        assertEquals(Kind.CARD_STATEMENT, stmt.kind)
+    }
+
+    // ------------------------------------------------------------ SBI Card, dedicated rules
+    // SBI Card's own wording never puts a mask character directly before the digits
+    // it reveals ("ending 8143", not "ending XX8143") - the shared generic account
+    // regex requires one, so every SBI Card transaction previously resolved last4=null.
+
+    @Test
+    fun sbiCardSpendResolvesLast4WithNoMaskCharacter() {
+        val p = parse("JD-SBICRD",
+            "Rs.5,022.50 spent on your SBI Credit Card ending 8143 at PhonePe Rental " +
+                "on 24/03/25. Trxn. not done by you? Report at https://sbicard.com/Dispute")!!
+        assertEquals("SBICARD_SPEND", p.ruleId)
+        assertEquals(Kind.CARD_SPEND, p.kind)
+        assertEquals(AcctType.CARD, p.acctType)
+        assertEquals("8143", p.last4)
+        assertEquals("PhonePe Rental", p.party)
+    }
+
+    @Test
+    fun sbiCardAutoDebitPaymentIsCardPaymentNotBankCredit() {
+        // Previously misclassified via the generic fallback as a plain bank CREDIT,
+        // because "SBI Card" (unlike "SBI Credit Card") doesn't match gCard's
+        // "credit card" phrase hint.
+        val p = parse("JX-SBICRD-S",
+            "We have received payment of Rs. 1268.82 via Auto Debit for your SBI Card " +
+                "no xxxx43 on 13-jul-25. Credit would be subject to realization.")!!
+        assertEquals("SBICARD_PAY_AUTODEBIT", p.ruleId)
+        assertEquals(Kind.CARD_PAYMENT, p.kind)
+        assertEquals(AcctType.CARD, p.acctType)
+    }
+
+    /**
+     * The reminder the user flagged: "will get deducted" is a future-tense notice, not
+     * a completed debit. There's no UTR to pair it against the message that later
+     * confirms the real payment (sbiCardAutoDebitPaymentIsCardPaymentNotBankCredit
+     * above), so unlike HDFC's RTGS pair this can only ever be parked, never
+     * auto-resolved - quarantining it (never guessing) is what stops the generic
+     * fallback from reading it as an already-completed DEBIT.
+     */
+    @Test
+    fun sbiCardAutoDebitReminderIsQuarantinedNotADebit() {
+        val p = parse("JK-SBICRD-S",
+            "Dear Cardholder, basis your Auto Debit request, your SBI Card outstanding " +
+                "of Rs. 1268.82 will get deducted on payment due date 13-JUL-25 or on " +
+                "next banking day from your bank account.")!!
+        assertEquals(Kind.UNKNOWN, p.kind)
+        assertTrue("must be parked, not read as a completed debit", p.quarantine)
+        assertNull(p.last4)
+    }
+
+    @Test
+    fun sbiCardEStatementIsACardStatementNotAPayment() {
+        // Recognises the MYSBIC sender tag too (a second real SBI Card e-statement
+        // sender alongside SBICRD). A real rule here also stops "If not received"
+        // (about the e-mail) from being misread as the direction verb.
+        val p = parse("JM-MYSBIC-S",
+            "E-statement of SBI Credit Card ending XX43 dated 23/07/2025 has been " +
+                "mailed. If not received, SMS ENRS to 5676791. Total Amt Due Rs 2399; " +
+                "Min Amt Due Rs 2399; Payable by 12/08/2025. Click https://sbicard.com/x")!!
+        assertEquals("SBICARD_CC_DUE", p.ruleId)
+        assertEquals(Kind.CARD_STATEMENT, p.kind)
+    }
+
+    @Test
+    fun sbiCardDunningAndBalanceReiterationsAreNoise() {
+        assertNull(parse("VM-SBICRD-S",
+            "Urgent! Clear the outstanding amount on your SBI Credit Card ending 43. " +
+                "Total Amount Due: Rs. 1268.82. Minimum Amount Due: Rs. 1014.19. " +
+                "Pay now at https://sbicard.com/x. Ignore if already paid."))
+        assertNull(parse("CP-SBICRD-S",
+            "Dear Cardholder, there is a credit balance of Rs. 69.25 available on your " +
+                "SBI Card account as on 11-Feb-2026. Please ignore if already utilized."))
+    }
+
+    // ------------------------------------------------------------ new bank tag
+
+    @Test
+    fun idfcFirstBankSenderTagIsRecognised() {
+        assertEquals("IDFC", dev.piyush.paisa.parse.BankSenders.bankOf("AD-IDFCTS"))
     }
 }
