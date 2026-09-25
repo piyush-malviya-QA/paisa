@@ -6,8 +6,8 @@ import java.util.Locale
  * The colour a known service is recognised by.
  *
  * Paisa ships no logo images and fetches none. The app's only network access is
- * UpdateChecker.kt's GitHub version check — nothing else, including this brand
- * list, ever calls out. Fetching logos from a CDN would hand whoever served them
+ * UpdateChecker.kt's version check and FxRates.kt's on-request exchange rate —
+ * nothing else, including this brand list, ever calls out. Fetching logos from a CDN would hand whoever served them
  * the list of services this user pays for — the opposite of what an app that
  * reads bank messages should do. A brand-coloured tile with the first letter of
  * the name carries almost all of the same recognition at a glance, costs nothing

@@ -253,6 +253,20 @@ class ParserTest {
     }
 
     @Test
+    fun iciciDollarSpendKeepsItsCurrencyAndTheRupeeLimit() {
+        val p = parse("JX-ICICIT-S",
+            "USD 23.60 spent using ICICI Bank Card XX7008 on 25-Sep-26 on ANTHROPIC* CLAU. " +
+            "Avl Limit: INR 1,13,185.17. If not you, call 1800 2662/SMS BLOCK 7008 to 9215676766.")!!
+        assertEquals("ICICI_CC_SPEND1", p.ruleId)
+        assertEquals(Kind.CARD_SPEND, p.kind)
+        assertEquals("USD", p.currency)
+        assertEquals(23.60, p.amount!!, 0.001)
+        assertEquals("7008", p.last4)
+        assertEquals("ANTHROPIC* CLAU", p.party)
+        assertEquals(113185.17, p.availableLimit!!, 0.001)
+    }
+
+    @Test
     fun otpAndPromosAreDropped() {
         assertNull(parse("VM-HDFCBK-S", "123456 is the OTP for your transaction. Do not share."))
         assertNull(parse("JD-HDFCBN-S", "Your A/c is pre-approved for a Personal Loan. Check details."))

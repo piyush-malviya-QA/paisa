@@ -735,3 +735,35 @@ checker cannot actually find this (or any future) release for a real user,
 and the Release page isn't publicly downloadable either. Left as-is
 deliberately for now; revisit (likely: making the repo public) before relying
 on this release for anyone outside repo collaborators.
+
+## 2026-09-25 - change a transaction's currency
+
+### What changed
+| File | Change | Why |
+|---|---|---|
+| `data/Db.kt` | `Txn` gains `originalAmount` and `fxRate`; database version 12, `MIGRATION_11_12` | Keeps the printed foreign figure beside the rupee one |
+| `data/Repo.kt` | A foreign-currency message stores its printed figure in `originalAmount` | Converting later starts from what the bank said |
+| `data/Fx.kt` | New. Currency list, `convert`, `isUnconverted`, `chargedFromLimit` | Pure, tested rules for restating an amount |
+| `net/FxRates.kt` | New. Fetches one rate into rupees for the transaction's day (Frankfurter, ECB reference rates) | Fills the rate in for the user |
+| `ui/Vm.kt` | `changeCurrency()`, with Undo; moves a linked subscription's amount too | One write, and every total follows |
+| `ui/TxnScreen.kt` | "Change currency" in the transaction menu, the currency dialog, and rows that show `$23.60` under the rupee figure or "not in ₹" | The option the user asked for |
+| `AndroidManifest.xml`, `README.md`, `MainActivity.kt`, other comments | Privacy wording now names the rate lookup as the second network use | Public claims must match the code |
+
+### Why
+`USD 23.60 spent using ICICI Bank Card XX7008 … Avl Limit: INR 1,13,185.17`
+parsed as `currency = USD`, but its 23.60 was stored as the amount and counted
+as ₹23.60 in spend, budgets and insights (the card's outstanding was already
+right, since it re-anchors to the rupee limit). The row also printed "₹23.60".
+
+`amount` stays the rupee figure every engine sums, so balances, spend, budgets,
+insights and widgets all recount on their own once a row is converted. A
+conversion always starts from the printed figure, so switching currencies never
+compounds. The live rate only pre-fills: the user can type the rate, or the rupee
+total from the card statement, and when the card's previous message also stated
+its available limit, the drop between the two - exactly what the bank billed,
+markup included - is offered as a one-tap figure.
+
+### Privacy
+The rate lookup is the app's second network use. It runs only when the user opens
+the dialog and sends a currency code and a date - no amount, account, merchant or
+message text.

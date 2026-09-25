@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.piyush.paisa.data.*
+import dev.piyush.paisa.net.FxRates
 import dev.piyush.paisa.parse.BankSenders
 import dev.piyush.paisa.security.AppLock
 import kotlinx.coroutines.Dispatchers
@@ -273,6 +274,41 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
     /** Moves a cancelled subscription back into the active list, unchanged otherwise. */
     fun reactivateSubscription(id: Long) = viewModelScope.launch(Dispatchers.IO) {
         dao.reactivateSubscription(id)
+    }
+
+    // ---------------------------------------------------------------- currency
+    /** That day's rate into rupees, or null when it could not be fetched. */
+    suspend fun fetchRate(code: String, ts: Long): FxRates.RateQuote? = FxRates.fetch(code, ts)
+
+    /**
+     * Restates one transaction in [code] at [rate] rupees per unit, and rewrites its
+     * rupee amount. Nothing else has to be told: balances, spend, budgets and the
+     * widgets all read [Txn.amount] through [ui], which rebuilds on this write.
+     *
+     * A subscription marked on this payment snapshotted the old amount - the
+     * printed dollars, counted as rupees - so it moves with the conversion.
+     */
+    fun changeCurrency(t: Txn, code: String, rate: Double?) = viewModelScope.launch(Dispatchers.IO) {
+        try {
+            val converted = Fx.convert(t, code, rate)
+            dao.updateTxn(converted)
+            val sub = dao.subscriptionForTxn(t.id)
+            if (sub != null && converted.amount != null) {
+                dao.updateSubscription(sub.copy(amount = converted.amount))
+            }
+            _snackbarEvent.value = SnackbarEvent(
+                if (code == Fx.INR) "Set back to ${money(converted.amount)}."
+                else "${Fx.format(code, converted.originalAmount)} is ${money(converted.amount)}.",
+                actionLabel = "Undo",
+                onAction = {
+                    restore(listOf(t))
+                    if (sub != null) viewModelScope.launch(Dispatchers.IO) { dao.updateSubscription(sub) }
+                }
+            )
+        } catch (e: Exception) {
+            _snackbarEvent.value =
+                SnackbarEvent("Could not change the currency: ${e.message}", isError = true)
+        }
     }
 
     // ---------------------------------------------------------------- budgets

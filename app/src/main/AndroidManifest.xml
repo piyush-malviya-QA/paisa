@@ -15,12 +15,15 @@
          dropped. Normal permission, no runtime dialog beyond the system
          settings screen this opens. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-    <!-- INTERNET is used for exactly one thing: UpdateChecker.kt's GitHub Releases
-         check for a newer app version. It is the only code path in this app that
-         touches any networking API — see UpdateChecker.kt for the full contract.
+    <!-- INTERNET is used for exactly two things, and only these two files touch a
+         networking API:
+           - UpdateChecker.kt: the check for a newer app version. Disable via
+             Setup > "Check for updates".
+           - FxRates.kt: one exchange rate, fetched only when the user opens
+             "Change currency" on a transaction. It sends a currency code and a
+             date, never an amount, account or message.
          No financial data, SMS content, or transaction history ever leaves the
-         phone. Disable via Setup > "Check for updates" to return to zero network
-         activity. -->
+         phone. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application

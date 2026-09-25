@@ -358,7 +358,10 @@ class Repo(private val ctx: Context, val dao: PaisaDao) {
             // Carried from the parse so the receiving leg keeps the key that pairs it
             // with the sending one, and so a parked confirmation still knows its UTR
             // when the initiation turns up later.
-            transferRef = p.transferRef
+            transferRef = p.transferRef,
+            // A foreign charge keeps its printed figure, so converting it later
+            // always starts from what the bank said, not from a rupee guess.
+            originalAmount = if (p.currency != "INR") p.amount else null
         )
 
         // ------------------------------------------------ transfer lifecycle
