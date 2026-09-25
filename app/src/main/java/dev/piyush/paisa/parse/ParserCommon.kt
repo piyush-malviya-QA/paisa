@@ -77,9 +77,11 @@ object BankSenders {
         "SBIPSG" to "SBI",
         "SBIBNK" to "SBI",
         "SBICRD" to "SBICARD",
+        "MYSBIC" to "SBICARD",
         "AXISBK" to "AXIS",
         "AXISBN" to "AXIS",
         "AXIS" to "AXIS",
+        "IDFCTS" to "IDFC",
     )
 
     /** The banks this parser recognises, offered when adding an account by hand. */
@@ -132,6 +134,8 @@ internal val noise = listOf(
     """value your relationship|part payment clause|interaction experience""",
     """received today for processing|ASBA application""",
     """credited to Beneficiary""",
+    """outstanding.{0,300}ignore if already paid""",
+    """there is a credit balance of""",
 ).map { rx(it) }
 
 internal val keepOverride = listOf(

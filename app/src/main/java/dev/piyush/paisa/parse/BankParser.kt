@@ -55,9 +55,14 @@ object BankParser {
         Rule("ICICI_DR", "ICICI", Kind.DEBIT, AcctType.BANK, rx("""(?:Acct|A/c|Account)\s+[xX]*(?<acc>\d{4,})\s+debited\s+(?:with|for)\s+(?:INR|Rs)\.?\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)"""), bal = balAvl, tier = 10),
         Rule("ICICI_CR", "ICICI", Kind.CREDIT, AcctType.BANK, rx("""(?:Acct|A/c|Account)\s+[xX]*(?<acc>\d{4,})\s+credited\s+with\s+(?:INR|Rs)\.?\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)"""), bal = balAvl, tier = 10),
         Rule("ICICI_FASTAG", "ICICI", Kind.DEBIT, AcctType.FASTAG, rx("""Rs\.?\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)\s+paid\s+at\s+(?<party>.+?)\s+for\s+\w+\s+on\s.*?ICICI\s+Bank\s+FASTag"""), bal = balPlain, fastag = true, tier = 10),
+        Rule("AXIS_UPI_DEBIT", "AXIS", Kind.DEBIT, AcctType.BANK, rx("""INR\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)\s+debited\s+A/c\s+no\.?\s+[xX]*(?<acc>\d{4,})\s+\S+,\s+\S+\s+UPI/(?:P2A|P2M)/\d+/(?<party>.+?)\s+Not\s+you"""), tier = 10),
+        Rule("AXIS_UPI_CREDIT", "AXIS", Kind.CREDIT, AcctType.BANK, rx("""INR\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)\s+credited\s+A/c\s+no\.?\s+[xX]*(?<acc>\d{4,})\s+\S+,\s+\S+\s+IST\s+UPI/(?:P2A|P2M)/\d+/(?<party>[^/]+?)/.*?-\s*Axis\s+Bank"""), tier = 10),
+        Rule("AXIS_IFT_CREDIT", "AXIS", Kind.CREDIT, AcctType.BANK, rx("""INR\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)\s+credited\s+to\s+A/c\s+no\.?\s+[xX]*(?<acc>\d{4,})\s+on\s+\S+\s+at\s+\S+\s+IST\.\s+Info\s+-\s+"""), tier = 10),
+        Rule("AXIS_DEBIT_NL", "AXIS", Kind.DEBIT, AcctType.BANK, rx("""Debit\s+INR\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)\s+Axis\s+Bank\s+A/c\s+[xX]*(?<acc>\d{4,})\s+\S+\s+\S+\s+(?<party>.+?)\s+WhatsApp"""), tier = 10),
         Rule("KOTAK_DC_SPEND2", "KOTAK", Kind.DEBIT, AcctType.BANK, rx("""You've\s+spent\s+Rs\.?\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)\s+thru\s+Kotak\s+Bank\s+Debit\s+Card\s+[xX]*(?<acc>\d{4,})\s+at\s+(?<party>.+?)\s+on\s"""), bal = balAvl, viaCard = true, tier = 10),
         Rule("HDFC_CHQ_DR", "HDFC", Kind.DEBIT, AcctType.BANK, rx("""Received\s+Chq#\s*\S+\s+of\s+INR\s*(?<amt>-?\d[\d,]*(?:\.\d{1,2})?)\s+for\s+payment.*?Paid\s+from\s+your\s+HDFC\s+Bank\s+A/c\s+[xX]*(?<acc>\d{4,})"""), bal = balAvl, tier = 10),
         Rule("HDFC_RTGS_QUARANTINE", "HDFC", Kind.UNKNOWN, AcctType.BANK, rx("""RTGS\b.*?(?:Money|Amount|Amt)\s+(?:Deposited|Credited|Transferred)"""), quarantine = true, tier = 20),
+        Rule("SBICARD_AUTODEBIT_DUE", "SBICARD", Kind.UNKNOWN, AcctType.BANK, rx("""SBI\s+Card\s+outstanding\s+of\s+Rs\.?\s*\d[\d,.]*\s+will\s+get\s+deducted\s+on\s+payment\s+due\s+date"""), quarantine = true, tier = 20),
     )
 
     /**
