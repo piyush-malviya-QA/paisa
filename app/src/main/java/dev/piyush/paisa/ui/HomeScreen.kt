@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,7 +54,7 @@ import java.util.*
  * those appear; the rest fill in as more months of history arrive.
  */
 @Composable
-fun HomeScreen(ui: UiState, onGoReview: () -> Unit) {
+fun HomeScreen(ui: UiState, onGoReview: () -> Unit, onOpenCategory: (Long?) -> Unit = {}) {
     if (ui.allAccounts.isEmpty()) {
         EmptyState(
             Icons.Default.Insights,
@@ -76,6 +77,14 @@ fun HomeScreen(ui: UiState, onGoReview: () -> Unit) {
         if (ins.hasData) {
             item { MonthPulse(ins, ui.monthlyBudget) }
             if (ins.hasLastMonth) item { TrendCard(ins) }
+            if (ins.anyCategorised && ins.byCategory.isNotEmpty()) {
+                item { WhereItWentCard(ins, ui, onOpenCategory) }
+                if (ins.hasLastMonth && ins.categoryMovers.isNotEmpty()) {
+                    item { CategoryMoversCard(ins, ui, onOpenCategory) }
+                }
+            } else if (!ins.anyCategorised && ins.spendThisMonth > 0 && ui.categories.isNotEmpty()) {
+                item { CategoryHintCard() }
+            }
             if (ins.topPayees.isNotEmpty()) item { TopPayeesCard(ins) }
             if (ins.hasLastMonth && ins.movers.isNotEmpty()) item { MoversCard(ins) }
             if (ins.repeats.isNotEmpty()) item { RepeatsCard(ins) }
@@ -538,6 +547,132 @@ private fun PayeeRow(name: String, value: String, share: Float, sub: String?, co
         if (sub != null) {
             Spacer(Modifier.height(4.dp))
             Footnote(sub)
+        }
+    }
+}
+
+/** This month's spending by category. Uncategorised is shown, not hidden. */
+@Composable
+private fun WhereItWentCard(ins: InsightData, ui: UiState, onOpen: (Long?) -> Unit) {
+    val m = moneyColors
+    val show = LocalAmountsVisible.current
+    val peak = ins.byCategory.maxOf { it.total }
+    InsightCard("Where it went", "this month") {
+        ins.byCategory.take(7).forEach { c ->
+            val cat = ui.categories.firstOrNull { it.id == c.categoryId }
+            val none = c.categoryId == null
+            CategoryRow(
+                icon = if (none) Icons.Default.HelpOutline else categoryIcon(cat?.icon),
+                name = if (none) "Uncategorised" else cat?.name ?: "Category",
+                value = money(c.total, show),
+                share = if (peak > 0) (c.total / peak).toFloat() else 0f,
+                sub = if (c.count == 1) "1 payment" else "${c.count} payments",
+                color = if (none) MaterialTheme.colorScheme.outline else m.negative,
+                onClick = { onOpen(c.categoryId) }
+            )
+        }
+        if (ins.byCategory.size > 7) {
+            Footnote("${ins.byCategory.size - 7} more categories with smaller amounts.")
+        }
+        Spacer(Modifier.height(6.dp))
+        Footnote(
+            if (ins.categoryCoverage >= 0.995) "Everything this month has a category."
+            else "${percent(ins.categoryCoverage)} of this month's spending has a category. " +
+                    "Long-press a transaction in Activity to set one."
+        )
+    }
+}
+
+@Composable
+private fun CategoryRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    name: String,
+    value: String,
+    share: Float,
+    sub: String,
+    color: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth()
+            .clickable(onClickLabel = "Open $name", role = Role.Button, onClick = onClick)
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    name, Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(value, style = numberStyle, color = color)
+            }
+            Spacer(Modifier.height(6.dp))
+            RankBar(share, color, MaterialTheme.colorScheme.surfaceContainerHigh)
+            Spacer(Modifier.height(4.dp))
+            Footnote(sub)
+        }
+    }
+}
+
+/** Categories that rose or fell against the same days of last month. */
+@Composable
+private fun CategoryMoversCard(ins: InsightData, ui: UiState, onOpen: (Long?) -> Unit) {
+    val m = moneyColors
+    val show = LocalAmountsVisible.current
+    InsightCard("Category changes", "vs same days last month") {
+        ins.categoryMovers.forEach { mv ->
+            val up = mv.delta >= 0
+            val tint = if (up) m.negative else m.positive
+            val name = ui.categoryName(mv.categoryId) ?: "Category"
+            Row(
+                Modifier.fillMaxWidth()
+                    .clickable(onClickLabel = "Open $name", role = Role.Button) { onOpen(mv.categoryId) }
+                    .padding(vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    if (up) Icons.AutoMirrored.Filled.TrendingUp
+                    else Icons.AutoMirrored.Filled.TrendingDown,
+                    if (up) "Spending up" else "Spending down",
+                    Modifier.size(18.dp), tint = tint
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        name,
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                    Footnote("${money(mv.before, show)} to ${money(mv.now, show)}")
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    (if (up) "+" else "-") + money(kotlin.math.abs(mv.delta), show),
+                    style = numberStyle,
+                    color = tint
+                )
+            }
+        }
+    }
+}
+
+/** Shown until the first category is set, so the feature can be found at all. */
+@Composable
+private fun CategoryHintCard() {
+    InsightCard("Where it went") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Label, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(12.dp))
+            Text(
+                "Long-press a transaction in Activity and pick a category. " +
+                        "Paisa remembers it for that payee.",
+                style = MaterialTheme.typography.bodyMedium
+            )
         }
     }
 }

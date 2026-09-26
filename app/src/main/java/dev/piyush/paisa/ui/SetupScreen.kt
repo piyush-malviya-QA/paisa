@@ -42,6 +42,7 @@ fun SetupScreen(
     onOpenSecurity: () -> Unit,
     onOpenSubscriptions: () -> Unit,
     onOpenBudgets: () -> Unit,
+    onOpenCategories: () -> Unit,
     onScan: () -> Unit
 ) {
     val scanning by vm.scanning.collectAsState()
@@ -115,6 +116,17 @@ fun SetupScreen(
                 title = "Subscriptions",
                 subtitle = "Payments you've marked as recurring",
                 onClick = onOpenSubscriptions
+            )
+        }
+
+        item { SectionTitle("Categories") }
+        item {
+            EntryPointRow(
+                icon = Icons.Default.Label,
+                title = "Categories",
+                subtitle = if (ui.categories.isEmpty()) "Add categories to group your spending"
+                else "${ui.categories.size} categories, ${ui.payeeRules.size} payees sorted",
+                onClick = onOpenCategories
             )
         }
 

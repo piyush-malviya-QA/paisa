@@ -92,7 +92,13 @@ data class Txn(
      * Null on a foreign row means nobody has converted it yet, and [amount] is still
      * the printed foreign number - see Fx.isUnconverted.
      */
-    val fxRate: Double? = null
+    val fxRate: Double? = null,
+    /**
+     * A category the user set on this one row. Null means "follow the payee's
+     * rule, if there is one"; TxnFilter.UNCATEGORIZED means "none, even if the
+     * payee has a rule". See [CategoryResolver]. Only spends carry one.
+     */
+    val categoryId: Long? = null
 )
 
 /** A balance the user typed in by hand. Acts as an anchor from that moment on. */
@@ -173,6 +179,34 @@ data class Budget(
     @PrimaryKey val period: String,
     val amount: Double,
     val notifiedAt: Long? = null
+)
+
+/**
+ * A spending category the user can put a transaction in. Seeded with defaults on
+ * first start (see Repo.seedCategoriesOnce) and freely renamed, added or deleted
+ * after that. Categories are only ever set by hand; the parser never guesses one.
+ */
+@Entity(
+    tableName = "categories",
+    indices = [Index(value = ["name"], unique = true)]
+)
+data class Category(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    /** A key into the UI's icon table. Unknown keys fall back to a plain tag. */
+    val icon: String,
+    val sortOrder: Int
+)
+
+/**
+ * "Everything from this payee goes in this category." Keyed by [Payee.key], so a
+ * rule covers the payee's whole history and every future row without the rows
+ * themselves being rewritten. A row's own [Txn.categoryId] still wins over it.
+ */
+@Entity(tableName = "payee_categories")
+data class PayeeCategory(
+    @PrimaryKey val payeeKey: String,
+    val categoryId: Long
 )
 
 @Dao
@@ -324,8 +358,6 @@ interface PaisaDao {
               WHERE id = :id AND currency = :currency AND fxRate IS NULL""")
     suspend fun applyAutoRate(id: Long, currency: String, amount: Double, rate: Double): Int
 
-    @Query("SELECT * FROM txns WHERE excluded = 0 AND needsReview = 0 ORDER BY ts DESC LIMIT :limit")
-    fun recent(limit: Int): Flow<List<Txn>>
     @Query("SELECT * FROM txns WHERE excluded = 0 ORDER BY ts ASC")
     fun allAsc(): Flow<List<Txn>>
     @Query("SELECT * FROM txns WHERE excluded = 0 ORDER BY ts ASC")
@@ -417,14 +449,61 @@ interface PaisaDao {
     @Query("SELECT * FROM budgets") fun budgets(): Flow<List<Budget>>
     @Query("SELECT * FROM budgets WHERE period = :p") suspend fun budget(p: String): Budget?
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putBudget(b: Budget)
+
+    // categories
+    @Query("SELECT * FROM categories ORDER BY sortOrder, id")
+    fun categories(): Flow<List<Category>>
+    @Query("SELECT COUNT(*) FROM categories")
+    suspend fun categoryCount(): Int
+    @Query("SELECT COALESCE(MAX(sortOrder), -1) FROM categories")
+    suspend fun maxCategoryOrder(): Int
+    /** -1 when the name is already taken; names are unique. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun addCategory(c: Category): Long
+    @Query("UPDATE categories SET name = :name WHERE id = :id")
+    suspend fun renameCategory(id: Long, name: String)
+    @Query("DELETE FROM categories WHERE id = :id")
+    suspend fun deleteCategoryRow(id: Long)
+
+    @Query("SELECT * FROM payee_categories")
+    fun payeeCategories(): Flow<List<PayeeCategory>>
+    @Query("SELECT * FROM payee_categories WHERE payeeKey = :key")
+    suspend fun payeeCategory(key: String): PayeeCategory?
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putPayeeCategory(p: PayeeCategory)
+    @Query("DELETE FROM payee_categories WHERE payeeKey = :key")
+    suspend fun deletePayeeCategory(key: String)
+    @Query("DELETE FROM payee_categories WHERE categoryId = :id")
+    suspend fun deletePayeeCategoriesFor(id: Long)
+
+    @Query("UPDATE txns SET categoryId = :categoryId WHERE id = :id")
+    suspend fun setTxnCategory(id: Long, categoryId: Long?)
+    @Query("UPDATE txns SET categoryId = NULL WHERE categoryId = :id")
+    suspend fun clearTxnCategory(id: Long)
+    @Query("SELECT COUNT(*) FROM payee_categories WHERE categoryId = :id")
+    suspend fun payeeRuleCount(id: Long): Int
+    @Query("SELECT COUNT(*) FROM txns WHERE categoryId = :id AND excluded = 0")
+    suspend fun txnCategoryCount(id: Long): Int
+
+    /**
+     * Removes a category and everything pointing at it, so no rule or row is left
+     * naming a category that no longer exists. Those rows fall back to uncategorised.
+     */
+    @Transaction
+    suspend fun deleteCategory(id: Long) {
+        deletePayeeCategoriesFor(id)
+        clearTxnCategory(id)
+        deleteCategoryRow(id)
+    }
 }
 
 data class AccountCount(val id: String, val n: Int)
 
 @Database(
     entities = [Account::class, Txn::class, ManualAnchor::class, Learned::class,
-        Setting::class, RawLog::class, Subscription::class, Budget::class],
-    version = 12, exportSchema = true
+        Setting::class, RawLog::class, Subscription::class, Budget::class,
+        Category::class, PayeeCategory::class],
+    version = 13, exportSchema = true
 )
 abstract class PaisaDb : RoomDatabase() {
     abstract fun dao(): PaisaDao
@@ -611,9 +690,31 @@ abstract class PaisaDb : RoomDatabase() {
             }
         }
 
+        /**
+         * Manual spending categories. Two new tables and one nullable column; no
+         * existing row changes. The default categories are not inserted here: a
+         * fresh install never runs a migration, so seeding lives in one place that
+         * both paths reach (Repo.seedCategoriesOnce).
+         */
+        /** Exposed so a test runs the statements that actually ship, not a copy of them. */
+        val MIGRATION_12_13_SQL = listOf(
+            "ALTER TABLE txns ADD COLUMN categoryId INTEGER",
+            "CREATE TABLE IF NOT EXISTS `categories` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`name` TEXT NOT NULL, `icon` TEXT NOT NULL, `sortOrder` INTEGER NOT NULL)",
+            "CREATE UNIQUE INDEX IF NOT EXISTS `index_categories_name` ON `categories` (`name`)",
+            "CREATE TABLE IF NOT EXISTS `payee_categories` (`payeeKey` TEXT NOT NULL, " +
+                "`categoryId` INTEGER NOT NULL, PRIMARY KEY(`payeeKey`))"
+        )
+
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                MIGRATION_12_13_SQL.forEach(db::execSQL)
+            }
+        }
+
         val MIGRATIONS: Array<Migration> =
             arrayOf(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
-                MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
+                MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
 
         @Volatile private var instance: PaisaDb? = null
 

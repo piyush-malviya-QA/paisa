@@ -54,28 +54,32 @@ import java.text.SimpleDateFormat
 import java.util.*
 
 @Composable
-fun TxnScreen(vm: Vm, ui: UiState) {
-    val all by vm.recent.collectAsState()
+fun TxnScreen(vm: Vm, ui: UiState, onManageCategories: () -> Unit = {}) {
+    val activity by vm.activity.collectAsState()
+    val filter by vm.txnFilter.collectAsState()
     val subs by vm.subscriptions.collectAsState()
     val subscribedTxnIds = remember(subs) { subs.map { it.txnId }.toSet() }
-    var filter by remember { mutableStateOf<String?>(null) }
     var menuTxn by remember { mutableStateOf<Txn?>(null) }
     var markDialogTxn by remember { mutableStateOf<Txn?>(null) }
     var confirmIgnoreTxn by remember { mutableStateOf<Txn?>(null) }
     var currencyTxn by remember { mutableStateOf<Txn?>(null) }
+    var categoryTxn by remember { mutableStateOf<Txn?>(null) }
+    var showFilters by remember { mutableStateOf(false) }
+    var showJump by remember { mutableStateOf(false) }
     val names = ui.allAccounts.associate { it.id to it.name }
-    val effective = ui.allAccounts.associate { it.id to (it.linkedTo ?: it.id) }
-    val list = remember(all, filter) {
-        if (filter == null) all
-        else all.filter { (effective[it.accountId] ?: it.accountId) == filter }
-    }
-    val days = remember(list) { list.groupBy { Insights.startOfDay(it.ts) }.toList().sortedByDescending { it.first } }
+    val listState = rememberLazyListState()
+
+    // A new filter is a new list. Staying scrolled halfway down the old one would
+    // land the user somewhere meaningless in the new one.
+    LaunchedEffect(filter) { listState.scrollToItem(0) }
 
     menuTxn?.let { t ->
         TxnOptionsSheet(
             t = t,
             isSubscription = subscribedTxnIds.contains(t.id),
+            categoryName = ui.categoryName(ui.categoryOf(t)),
             onDismiss = { menuTxn = null },
+            onSetCategory = { menuTxn = null; categoryTxn = t },
             onMarkSubscription = {
                 menuTxn = null
                 // Opening the mark dialog on an already-marked row led to an insert
@@ -86,6 +90,37 @@ fun TxnScreen(vm: Vm, ui: UiState) {
             onChangeCurrency = { menuTxn = null; currencyTxn = t },
             onRemove = { menuTxn = null; vm.remove(t) },
             onNotATransaction = { menuTxn = null; confirmIgnoreTxn = t }
+        )
+    }
+
+    categoryTxn?.let { t ->
+        CategoryPickerDialog(
+            t = t,
+            ui = ui,
+            payee = remember(t) { vm.payeeOf(t) },
+            onDismiss = { categoryTxn = null },
+            onPick = { id, forPayee -> categoryTxn = null; vm.setCategory(t, id, forPayee) },
+            onManage = { categoryTxn = null; onManageCategories() }
+        )
+    }
+
+    if (showFilters) {
+        TxnFilterDialog(
+            initial = filter,
+            ui = ui,
+            onDismiss = { showFilters = false },
+            onApply = { showFilters = false; vm.setTxnFilter(it) }
+        )
+    }
+
+    if (showJump) {
+        JumpToMonthDialog(
+            months = activity.months,
+            onDismiss = { showJump = false },
+            onPick = { m ->
+                showJump = false
+                vm.setTxnFilter(filter.copy(fromTs = m, toTs = Insights.addMonths(m, 1)))
+            }
         )
     }
 
@@ -104,12 +139,15 @@ fun TxnScreen(vm: Vm, ui: UiState) {
 
     currencyTxn?.let { t ->
         // What the card's own limit says this cost: the drop from the message just
-        // before it on the same card. Read off the list already on screen.
-        val billed = remember(t, all) {
-            val previous = all.filter { it.accountId == t.accountId && it.ts < t.ts }
-                .maxByOrNull { it.ts }
-            if (t.accountId == null) null
-            else Fx.chargedFromLimit(previous?.availableLimit, t.availableLimit)
+        // before it on the same card.
+        var billed by remember(t) { mutableStateOf<Double?>(null) }
+        LaunchedEffect(t) {
+            billed = if (t.accountId == null) null else {
+                val previous = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    vm.dao.previousOnAccount(t.accountId, t.ts)
+                }
+                Fx.chargedFromLimit(previous?.availableLimit, t.availableLimit)
+            }
         }
         CurrencyDialog(
             t = t,
@@ -131,23 +169,47 @@ fun TxnScreen(vm: Vm, ui: UiState) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        AccountFilterRow(ui, filter) { filter = it }
+        SearchBarRow(
+            query = filter.query,
+            refinements = refinementCount(filter),
+            onQuery = { vm.setTxnFilter(filter.copy(query = it)) },
+            onOpenFilters = { showFilters = true }
+        )
+        AccountFilterRow(ui, filter.accountId) { vm.setTxnFilter(filter.copy(accountId = it)) }
+        if (filter.hasRefinements) {
+            ActiveFilterChips(filter, ui) { vm.setTxnFilter(it) }
+        }
+        SummaryRow(
+            activity = activity,
+            filtered = !filter.isEmpty,
+            canJump = activity.months.size > 1,
+            onJump = { showJump = true },
+            onClear = { vm.setTxnFilter(TxnFilter()) }
+        )
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        if (list.isEmpty()) {
+        if (activity.loading) {
+            Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+            return@Column
+        }
+        if (activity.days.isEmpty()) {
             EmptyState(
-                Icons.Default.ReceiptLong,
-                "Nothing here yet",
-                if (filter == null) "New bank messages will appear here as they arrive."
-                else "No transactions for this account yet."
+                if (filter.isEmpty) Icons.Default.ReceiptLong else Icons.Default.SearchOff,
+                if (filter.isEmpty) "Nothing here yet" else "No matches",
+                when {
+                    filter.isEmpty -> "New bank messages will appear here as they arrive."
+                    filter.copy(accountId = null).isEmpty -> "No transactions for this account yet."
+                    else -> "Nothing in your history matches. Try fewer filters."
+                }
             )
             return@Column
         }
-        LazyColumn(Modifier.fillMaxSize()) {
-            days.forEach { (day, rows) ->
-                stickyHeader(key = day) { DayHeader(day, rows) }
-                items(rows, key = { it.id }) { t ->
+        LazyColumn(Modifier.fillMaxSize(), state = listState) {
+            activity.days.forEach { section ->
+                stickyHeader(key = section.day) { DayHeader(section.day, section.spent) }
+                items(section.rows, key = { it.id }) { t ->
                     TxnRow(
                         t, names[t.accountId],
+                        categoryName = ui.categoryName(ui.categoryOf(t)),
                         isSubscription = t.id in subscribedTxnIds,
                         onLongPress = { menuTxn = t }
                     )
@@ -158,16 +220,175 @@ fun TxnScreen(vm: Vm, ui: UiState) {
     }
 }
 
+/** How many filters beyond the text and the account chip are on. */
+private fun refinementCount(f: TxnFilter): Int = listOf(
+    f.categoryId != null,
+    f.kinds.isNotEmpty(),
+    f.fromTs != null || f.toTs != null,
+    f.minAmount != null || f.maxAmount != null
+).count { it }
+
 @Composable
-private fun DayHeader(day: Long, rows: List<Txn>) {
+private fun SearchBarRow(
+    query: String,
+    refinements: Int,
+    onQuery: (String) -> Unit,
+    onOpenFilters: () -> Unit
+) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    Row(
+        Modifier.fillMaxWidth().padding(start = gutter, end = 8.dp, top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { onQuery(it.take(60)) },
+            modifier = Modifier.weight(1f),
+            placeholder = { Text("Search payee, amount, message") },
+            leadingIcon = { Icon(Icons.Default.Search, null) },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { onQuery("") }) { Icon(Icons.Default.Close, "Clear search") }
+                }
+            },
+            singleLine = true,
+            shape = CircleShape,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() })
+        )
+        IconButton(onClick = onOpenFilters, modifier = Modifier.size(48.dp)) {
+            if (refinements > 0) {
+                BadgedBox(badge = { Badge { Text(refinements.toString()) } }) {
+                    Icon(Icons.Default.FilterList, "Filters, $refinements on")
+                }
+            } else {
+                Icon(Icons.Default.FilterList, "Filters")
+            }
+        }
+    }
+}
+
+/** The filters that are on, each one a chip that turns it off. */
+@Composable
+private fun ActiveFilterChips(f: TxnFilter, ui: UiState, onChange: (TxnFilter) -> Unit) {
+    val chips = buildList<Pair<String, TxnFilter>> {
+        f.categoryId?.let { id ->
+            val label = if (id == TxnFilter.UNCATEGORIZED) "Uncategorised"
+            else ui.categoryName(id) ?: "Category"
+            add(label to f.copy(categoryId = null))
+        }
+        if (f.kinds.isNotEmpty()) {
+            add(f.kinds.sortedBy { it.ordinal }.joinToString(", ") { it.label } to f.copy(kinds = emptySet()))
+        }
+        if (f.fromTs != null || f.toTs != null) {
+            add(dateRangeLabel(f.fromTs, f.toTs) to f.copy(fromTs = null, toTs = null))
+        }
+        if (f.minAmount != null || f.maxAmount != null) {
+            val label = when {
+                f.minAmount != null && f.maxAmount != null -> "${money(f.minAmount)}–${money(f.maxAmount)}"
+                f.minAmount != null -> "≥ ${money(f.minAmount)}"
+                else -> "≤ ${money(f.maxAmount)}"
+            }
+            add(label to f.copy(minAmount = null, maxAmount = null))
+        }
+    }
+    LazyRow(
+        Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = gutter),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items(chips, key = { it.first }) { (label, without) ->
+            InputChip(
+                selected = true,
+                onClick = { onChange(without) },
+                label = { Text(label) },
+                trailingIcon = { Icon(Icons.Default.Close, "Remove filter $label", Modifier.size(16.dp)) }
+            )
+        }
+    }
+}
+
+private val fmtMonthYear = SimpleDateFormat("MMMM yyyy", Locale.getDefault())
+
+/** "March 2026" for a whole calendar month, otherwise the two days. [to] is exclusive. */
+internal fun dateRangeLabel(from: Long?, to: Long?): String {
+    if (from != null && to != null && Insights.monthStart(from) == from && Insights.addMonths(from, 1) == to) {
+        return fmtMonthYear.format(Date(from))
+    }
+    val end = to?.let { fmtDay.format(Date(it - 1)) }
+    return when {
+        from != null && end != null -> "${fmtDay.format(Date(from))} – $end"
+        from != null -> "From ${fmtDay.format(Date(from))}"
+        end != null -> "Until $end"
+        else -> "Any time"
+    }
+}
+
+@Composable
+private fun SummaryRow(
+    activity: ActivityState,
+    filtered: Boolean,
+    canJump: Boolean,
+    onJump: () -> Unit,
+    onClear: () -> Unit
+) {
+    if (activity.loading) return
+    val visible = LocalAmountsVisible.current
+    Row(
+        Modifier.fillMaxWidth().padding(start = gutter, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        val n = activity.count
+        val what = if (n == 1) "1 transaction" else "$n transactions"
+        Text(
+            if (filtered && activity.spent > 0) "$what · ${money(activity.spent, visible)} spent" else what,
+            Modifier.weight(1f),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (filtered) TextButton(onClick = onClear) { Text("Clear") }
+        if (canJump) {
+            TextButton(onClick = onJump) {
+                Icon(Icons.Default.CalendarMonth, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Jump to month")
+            }
+        }
+    }
+}
+
+/** Every month the history has anything in, newest first. Picking one filters to it. */
+@Composable
+private fun JumpToMonthDialog(months: List<Long>, onDismiss: () -> Unit, onPick: (Long) -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Jump to month") },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                items(months, key = { it }) { m ->
+                    Text(
+                        fmtMonthYear.format(Date(m)),
+                        Modifier.fillMaxWidth()
+                            .clickable(role = Role.Button) { onPick(m) }
+                            .heightIn(min = 48.dp)
+                            .padding(vertical = 12.dp),
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+private fun DayHeader(day: Long, out: Double) {
     val today = Insights.startOfDay(System.currentTimeMillis())
     val label = when (day) {
         today -> "Today"
         today - 86_400_000L -> "Yesterday"
         else -> fmtHeader.format(Date(day))
     }
-    val out = rows.filter { it.kind == "DEBIT" || it.kind == "CARD_SPEND" }
-        .sumOf { it.amount ?: 0.0 }
     Row(
         Modifier.fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface)
@@ -193,6 +414,7 @@ private fun DayHeader(day: Long, rows: List<Txn>) {
 private fun TxnRow(
     t: Txn,
     accountName: String?,
+    categoryName: String? = null,
     isSubscription: Boolean = false,
     onLongPress: () -> Unit = {}
 ) {
@@ -243,7 +465,8 @@ private fun TxnRow(
                 }
             }
             Text(
-                "${accountName ?: "Unknown account"}  ·  ${fmtTime.format(Date(t.ts))}",
+                listOfNotNull(categoryName, accountName ?: "Unknown account", fmtTime.format(Date(t.ts)))
+                    .joinToString("  ·  "),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -619,7 +842,9 @@ fun AccountFilterRow(ui: UiState, sel: String?, onSel: (String?) -> Unit) {
 private fun TxnOptionsSheet(
     t: Txn,
     isSubscription: Boolean,
+    categoryName: String?,
     onDismiss: () -> Unit,
+    onSetCategory: () -> Unit,
     onMarkSubscription: () -> Unit,
     onChangeCurrency: () -> Unit,
     onRemove: () -> Unit,
@@ -630,6 +855,15 @@ private fun TxnOptionsSheet(
         title = { Text(t.party ?: "This transaction") },
         text = {
             Column {
+                // Only spending has a "where it went".
+                if (Insights.isSpend(t.kind)) {
+                    OptionRow(
+                        Icons.Default.Label,
+                        if (categoryName == null) "Set category" else "Change category",
+                        categoryName?.let { "In $it." } ?: "Group it with similar spending.",
+                        onSetCategory
+                    )
+                }
                 if (t.amount != null) {
                     OptionRow(
                         Icons.Default.CurrencyExchange,

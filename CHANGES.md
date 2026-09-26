@@ -774,3 +774,49 @@ the user made by hand, or setting a row back to INR, is never overwritten.
 The rate lookup is the app's second network use. It runs only when a charge in
 another currency exists, and sends a currency code and a date - no amount,
 account, merchant or message text.
+
+## 2026-09-26 - categories, and search across the whole history (version bump pending)
+
+### What changed
+| File | Change | Why |
+|---|---|---|
+| `data/Db.kt` | `categories` and `payee_categories` tables, `Txn.categoryId`; database version 13, `MIGRATION_12_13` | Somewhere to keep the user's categories and payee rules |
+| `data/Categories.kt` | New. `CategoryResolver`, the default list, month breakdown, movers, drill-down | Pure and tested, like `Insights` |
+| `data/TxnSearch.kt` | New. `TxnFilter`, `TxnSearch.apply`, day sections | Search and filters for Activity, over the full history |
+| `data/Insights.kt` | `compute` takes an optional resolver; `byCategory`, `categoryCoverage`, `categoryMovers` | The Home cards |
+| `data/Repo.kt` | `seedCategoriesOnce()` | Default categories on fresh installs and upgrades alike |
+| `ui/Vm.kt` | `activity` flow replaces `recent(400)`; `txnFilter`; category actions with Undo | Activity is no longer capped at 400 rows |
+| `ui/TxnScreen.kt`, `ui/CategoryPicker.kt` | Search field, filters dialog, active-filter chips, result summary, Jump to month; "Set category" in the transaction menu | The screens |
+| `ui/HomeScreen.kt`, `ui/CategoryScreen.kt` | "Where it went" and "Category changes" cards; a six-month drill-down per category | Category insights |
+| `ui/CategoriesScreen.kt`, `ui/SetupScreen.kt`, `MainActivity.kt` | Setup, Categories: add, rename, delete | Editable categories |
+
+### Why categories now
+Until now `Insights.kt` said there were no spending categories "and none are wanted":
+time and payee were the only two ways to split spending. The user asked for them. They
+are still never guessed. A category is set by hand, and it is resolved when a row is
+read, so:
+
+- A row's own choice wins. Otherwise the payee's rule applies, and otherwise the row is
+  uncategorised.
+- "Apply to everything from Swiggy" writes one rule. No row is rewritten, so the rule
+  covers Swiggy's whole history and the next order automatically.
+- A single payment can be taken out of its payee's rule. The row then stores
+  `TxnFilter.UNCATEGORIZED`, because a plain null would fall straight back to the rule.
+- Only spends can carry a category. Category totals use the same exclusions as the month
+  figure (card-bill debits, transfers between your own accounts), so they always add up
+  to it. `CategoriesTest` checks this.
+
+Defaults are seeded by `Repo.seedCategoriesOnce()`, not by the migration, because a
+fresh install never runs a migration. A settings flag makes deleting a default stick.
+
+### Activity
+Activity used to show only the latest 400 rows. It now lists the whole history. Every
+row was already in memory for the home rollup, so this costs no extra query, and the
+grouping into days moved off the main thread. A search that reads as an amount ("450",
+"₹1,200") matches the amount only. Matching it against message text would also hit every
+reference number that contains those digits.
+
+### Tests
+`CategoriesTest` (10), `TxnSearchTest` (11) and `CategoryMigrationTest` (1) are new.
+All 282 unit tests pass.
+
