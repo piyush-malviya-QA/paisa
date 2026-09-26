@@ -776,6 +776,7 @@ another currency exists, and sends a currency code and a date - no amount,
 account, merchant or message text.
 
 ## 2026-09-26 - categories, and search across the whole history (version bump pending)
+## 2026-09-26 - network-use audit fixes
 
 ### What changed
 | File | Change | Why |
@@ -820,3 +821,11 @@ reference number that contains those digits.
 `CategoriesTest` (10), `TxnSearchTest` (11) and `CategoryMigrationTest` (1) are new.
 All 282 unit tests pass.
 
+| `net/FxRates.kt`, `update/UpdateChecker.kt` | Both requests send `User-Agent: Paisa` instead of Android's default | The default names the phone model and Android version to every server asked |
+| `ui/SetupScreen.kt` | "Check for updates" no longer says it checks GitHub; new "Exchange rates" card says when and what the rate lookup sends | The copy was stale since the move to the download server, and the rate lookup had no mention in the app |
+| `update/UpdateCheckerPrefs.kt`, `update/UpdateChecker.kt` (comments) | No longer claim turning updates off means zero network use; the placeholder URL's effect is spelled out | Stale since the exchange-rate lookup |
+
+### Known limitation
+`LATEST_JSON_URL` is still the `REPLACE_WITH_BLOB_PUBLIC_HOST` placeholder, so
+every update check fails silently and no update notice can show. It needs the
+real object URL `tools/publish_download.sh` prints on its first upload.

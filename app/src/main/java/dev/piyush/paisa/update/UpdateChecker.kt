@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.pm.PackageInfoCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import dev.piyush.paisa.net.PAISA_USER_AGENT
 import org.json.JSONObject
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
@@ -36,7 +37,9 @@ import javax.net.ssl.HttpsURLConnection
  * without any token or GitHub dependency at all.
  *
  * TODO: replace with the real object URL tools/publish_download.sh prints on
- * its first successful upload (same host every run after that).
+ * its first successful upload (same host every run after that). Until then the
+ * host does not resolve, so every check fails silently and no update notice can
+ * ever show - the only thing that leaves the phone is a DNS lookup for it.
  */
 private const val LATEST_JSON_URL =
     "https://REPLACE_WITH_BLOB_PUBLIC_HOST.public.blob.vercel-storage.com/paisa/latest.json"
@@ -69,6 +72,7 @@ object UpdateChecker {
                 connectTimeout = 5000
                 readTimeout = 5000
                 requestMethod = "GET"
+                setRequestProperty("User-Agent", PAISA_USER_AGENT)
             }
             val body = try {
                 connection.inputStream.bufferedReader().use { it.readText() }
@@ -89,7 +93,7 @@ object UpdateChecker {
                 UpdateCheckResult.UpToDate
             }
         } catch (e: Exception) {
-            // Network down, GitHub unreachable, malformed JSON, timeout — a
+            // Network down, download server unreachable, malformed JSON, timeout — a
             // background version check must never surface an error to the user.
             UpdateCheckResult.CheckFailed
         }

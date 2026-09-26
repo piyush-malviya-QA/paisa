@@ -6,8 +6,9 @@ private const val UPDATE_PREFS = "paisa_update_prefs"
 private const val KEY_ENABLED = "checkForUpdatesEnabled"
 
 /**
- * Whether UpdateChecker.kt is allowed to run. Default on; turning it off returns
- * the app to zero network activity, since it is the only caller of that module.
+ * Whether UpdateChecker.kt is allowed to run. Default on. Turning it off stops the
+ * update check only: the app's one other network use, the exchange-rate lookup in
+ * net/FxRates.kt, still runs when a card is charged in another currency.
  */
 fun updateChecksEnabled(context: Context): Boolean =
     context.applicationContext

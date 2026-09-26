@@ -176,9 +176,9 @@ fun SetupScreen(
             ActionCard(
                 icon = Icons.Default.SystemUpdate,
                 title = "Check for updates",
-                body = "Paisa checks GitHub for a newer version when it opens. Nothing " +
-                        "about your accounts, balances or messages is ever sent — only " +
-                        "a request for the latest release info."
+                body = "Paisa asks its download server whether a newer version exists " +
+                        "when you open it. Nothing about your accounts, balances or " +
+                        "messages is ever sent — only a request for the latest version number."
             ) {
                 Row(
                     Modifier
@@ -197,6 +197,20 @@ fun SetupScreen(
                     Switch(checked = updatesEnabled, onCheckedChange = null)
                 }
             }
+        }
+
+        item {
+            // No switch: without the rate, a charge in dollars would be counted as
+            // rupees. Said here so the one other time Paisa goes online is not a
+            // surprise to anyone reading this section.
+            ActionCard(
+                icon = Icons.Default.CurrencyExchange,
+                title = "Exchange rates",
+                body = "When a card is charged in another currency, Paisa looks up that " +
+                        "day's rate from the European Central Bank's public rates to count " +
+                        "it in rupees. Only the currency and the date are sent — never the " +
+                        "amount, the merchant, or anything about your accounts."
+            ) {}
         }
 
         item { SectionTitle("Feedback & support") }
