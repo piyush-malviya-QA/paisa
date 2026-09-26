@@ -244,7 +244,9 @@ private fun SearchBarRow(
             value = query,
             onValueChange = { onQuery(it.take(60)) },
             modifier = Modifier.weight(1f),
-            placeholder = { Text("Search payee, amount, message") },
+            // One short line. singleLine only governs the typed text, so a longer
+            // hint wrapped to two lines on a phone and made the whole bar tall.
+            placeholder = { Text("Search", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             leadingIcon = { Icon(Icons.Default.Search, null) },
             trailingIcon = {
                 if (query.isNotEmpty()) {
