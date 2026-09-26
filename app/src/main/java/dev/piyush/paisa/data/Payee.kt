@@ -178,6 +178,9 @@ object Payees {
 class PayeeCache(private val limit: Int = 10_000) {
     private val map = HashMap<Long, Payee?>()
 
+    // Synchronized: the home rollup and the Activity list are built on separate
+    // Dispatchers.Default workers and share this one cache.
+    @Synchronized
     fun of(t: Txn): Payee? {
         if (map.containsKey(t.id)) return map[t.id]
         if (map.size >= limit) map.clear()

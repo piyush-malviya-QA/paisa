@@ -33,6 +33,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.piyush.paisa.data.TxnFilter
 import dev.piyush.paisa.security.AppLock
 import dev.piyush.paisa.ui.*
 import dev.piyush.paisa.update.UpdateAvailableDialog
@@ -49,8 +50,12 @@ private enum class SetupSub(val title: String) {
     IGNORED("Ignored message types"),
     SECURITY("Security"),
     SUBSCRIPTIONS("Subscriptions"),
-    BUDGETS("Budgets")
+    BUDGETS("Budgets"),
+    CATEGORIES("Categories")
 }
+
+/** The category drill-down's key: null there means the uncategorised pile. */
+private data class CategoryDetailKey(val id: Long?)
 
 /**
  * A FragmentActivity rather than a ComponentActivity, because the system
@@ -147,6 +152,8 @@ fun App() {
     // the Activity screen's header instead, so it needs its own visibility
     // flag rather than a tab index.
     var showReview by remember { mutableStateOf(false) }
+    // The category drill-down opens from Home's "Where it went" card, on top of it.
+    var categoryDetail by remember { mutableStateOf<CategoryDetailKey?>(null) }
     val snackbar = remember { SnackbarHostState() }
     var amountsVisible by remember { mutableStateOf(AppLock.amountsVisible(ctx)) }
 
@@ -201,6 +208,8 @@ fun App() {
                     Text(
                         when {
                             showReview -> "Review"
+                            tab == 0 && categoryDetail != null ->
+                                categoryDetail!!.id?.let { ui.categoryName(it) } ?: "Uncategorised"
                             tab == 3 && setupSub != null -> setupSub!!.title
                             tab == 0 -> "Paisa"
                             else -> tabs[tab].label
@@ -211,6 +220,10 @@ fun App() {
                 navigationIcon = {
                     if (showReview) {
                         IconButton(onClick = { showReview = false }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+                        }
+                    } else if (tab == 0 && categoryDetail != null) {
+                        IconButton(onClick = { categoryDetail = null }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
                         }
                     } else if (tab == 3 && setupSub != null) {
@@ -274,7 +287,10 @@ fun App() {
                     val selected = tab == i
                     NavigationBarItem(
                         selected = selected,
-                        onClick = { if (tab != i) setupSub = null; showReview = false; tab = i },
+                        onClick = {
+                            if (tab != i) { setupSub = null; categoryDetail = null }
+                            showReview = false; tab = i
+                        },
                         icon = {
                             // No contentDescription: the visible label below is already
                             // part of this item's semantics, and naming the icon too made
@@ -292,9 +308,21 @@ fun App() {
                 if (showReview) {
                     ReviewScreen(vm, ui)
                 } else when (tab) {
-                    0 -> HomeScreen(ui) { showReview = true }
+                    0 -> categoryDetail?.let { key ->
+                        CategoryScreen(vm, ui, key.id) {
+                            vm.setTxnFilter(
+                                TxnFilter(categoryId = key.id ?: TxnFilter.UNCATEGORIZED)
+                            )
+                            categoryDetail = null
+                            tab = 2
+                        }
+                    } ?: HomeScreen(
+                        ui,
+                        onGoReview = { showReview = true },
+                        onOpenCategory = { categoryDetail = CategoryDetailKey(it) }
+                    )
                     1 -> AccountsScreen(vm, ui)
-                    2 -> TxnScreen(vm, ui)
+                    2 -> TxnScreen(vm, ui) { setupSub = SetupSub.CATEGORIES; tab = 3 }
                     else -> when (setupSub) {
                         SetupSub.ACCOUNTS -> ManageAccountsScreen(vm, ui)
                         SetupSub.MESSAGE_LOG -> MessageLogScreen(vm)
@@ -302,6 +330,7 @@ fun App() {
                         SetupSub.SECURITY -> SecurityScreen(vm, ui)
                         SetupSub.SUBSCRIPTIONS -> SubscriptionsScreen(vm, ui)
                         SetupSub.BUDGETS -> BudgetScreen(vm, ui, notifPerms)
+                        SetupSub.CATEGORIES -> CategoriesScreen(vm, ui)
                         null -> SetupScreen(
                             vm, ui,
                             onOpenAccounts = { setupSub = SetupSub.ACCOUNTS },
@@ -309,7 +338,8 @@ fun App() {
                             onOpenIgnored = { setupSub = SetupSub.IGNORED },
                             onOpenSecurity = { setupSub = SetupSub.SECURITY },
                             onOpenSubscriptions = { setupSub = SetupSub.SUBSCRIPTIONS },
-                            onOpenBudgets = { setupSub = SetupSub.BUDGETS }
+                            onOpenBudgets = { setupSub = SetupSub.BUDGETS },
+                            onOpenCategories = { setupSub = SetupSub.CATEGORIES }
                         ) { vm.discover() }
                     }
                 }

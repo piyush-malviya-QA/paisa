@@ -12,6 +12,9 @@ import dev.piyush.paisa.parse.Parsed
 
 const val KEY_CUTOFF = "cutoffTs"
 
+/** Set once the default categories have been offered, so deleting them all sticks. */
+const val KEY_CATEGORIES_SEEDED = "categoriesSeeded"
+
 /**
  * Accounts the user deleted on purpose.
  *
@@ -117,6 +120,21 @@ class Repo(
     }
 
     suspend fun cutoff(): Long = dao.setting(KEY_CUTOFF)?.toLongOrNull() ?: 0L
+
+    /**
+     * Puts the default categories in, once per install. Here rather than in the
+     * 12 -> 13 migration because a fresh install never runs a migration, and this
+     * one place is reached by both. A category the user deletes stays deleted.
+     */
+    suspend fun seedCategoriesOnce() {
+        if (dao.setting(KEY_CATEGORIES_SEEDED) != null) return
+        if (dao.categoryCount() == 0) {
+            Categories.DEFAULTS.forEachIndexed { i, (name, icon) ->
+                dao.addCategory(Category(name = name, icon = icon, sortOrder = i))
+            }
+        }
+        dao.putSetting(Setting(KEY_CATEGORIES_SEEDED, "1"))
+    }
 
     /**
      * SQLite takes one writer at a time, and each SMS broadcast is handled on its own

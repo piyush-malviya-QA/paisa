@@ -31,8 +31,15 @@ data class UiState(
     val monthlyBudget: Double? = null,
     val reviewCount: Int = 0,
     val allAccounts: List<Account> = emptyList(),
-    val insights: InsightData = InsightData.EMPTY
-)
+    val insights: InsightData = InsightData.EMPTY,
+    val categories: List<Category> = emptyList(),
+    /** Which category a row is in. Rebuilt with the payee rules. */
+    val categoryOf: (Txn) -> Long? = { null },
+    /** Payee rules, keyed by [Payee.key]. */
+    val payeeRules: Map<String, Long> = emptyMap()
+) {
+    fun categoryName(id: Long?): String? = id?.let { i -> categories.firstOrNull { it.id == i }?.name }
+}
 
 class Vm(private val app: Application) : AndroidViewModel(app) {
 
@@ -62,7 +69,6 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
 
     val reviewList = dao.review().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val logs = dao.logs().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-    val recent = dao.recent(400).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val subscriptions = dao.subscriptions().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val inactiveSubscriptions = dao.inactiveSubscriptions().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val budgets = dao.budgets().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -74,16 +80,66 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
     // and transaction change, more often than anything else in the process.
     private var lastGoodUi = UiState()
 
+    private val categoryData: Flow<Pair<List<Category>, List<PayeeCategory>>> =
+        combine(dao.categories(), dao.payeeCategories()) { c, r -> c to r }
+
     val ui: StateFlow<UiState> =
-        combine(dao.accounts(), dao.allAsc(), dao.anchors(), dao.budgets()) { accs, txns, anchors, budgets ->
+        combine(dao.accounts(), dao.allAsc(), dao.anchors(), dao.budgets(), categoryData) { accs, txns, anchors, budgets, cats ->
             try {
-                build(accs, txns, anchors, budgets).also { lastGoodUi = it }
+                build(accs, txns, anchors, budgets, cats.first, cats.second).also { lastGoodUi = it }
             } catch (e: Exception) {
                 android.util.Log.w("PaisaVm", "build failed, keeping last known state", e)
                 lastGoodUi
             }
         }.flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.Eagerly, UiState())
+
+    // ---------------------------------------------------------------- activity list
+    /**
+     * What the Activity screen is narrowed to. Held here, not in the screen, so the
+     * category drill-down on Home can open Activity with a filter already set.
+     */
+    private val _txnFilter = MutableStateFlow(TxnFilter())
+    val txnFilter: StateFlow<TxnFilter> = _txnFilter
+
+    fun setTxnFilter(f: TxnFilter) { _txnFilter.value = f }
+
+    /**
+     * The Activity list: the whole history, not a recent slice, narrowed by
+     * [txnFilter]. Every row is already in memory for [ui], so this costs no extra
+     * query; the grouping into days runs here, off the main thread, rather than in
+     * the composable. mapLatest drops a stale pass when the next keystroke lands.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val activity: StateFlow<ActivityState> =
+        combine(dao.allAsc(), _txnFilter, dao.accounts(), categoryData) { txns, f, accs, cats ->
+            ActivityInputs(txns, f, accs, cats.first, cats.second)
+        }.mapLatest { a ->
+            try {
+                val resolver = CategoryResolver.from(a.rules, payeeCache)
+                val rows = TxnSearch.apply(
+                    a.txns, a.filter, a.accounts, resolver, payeeCache,
+                    a.categories.associate { it.id to it.name }
+                )
+                // Jump-to-month offers every month in the history, not only the
+                // ones the current filter left behind.
+                val months = a.txns.asSequence().filter { !it.needsReview }
+                    .map { Insights.monthStart(it.ts) }.distinct().sortedDescending().toList()
+                TxnSearch.sections(rows).copy(months = months)
+            } catch (e: Exception) {
+                android.util.Log.w("PaisaVm", "activity build failed", e)
+                ActivityState(loading = false)
+            }
+        }.flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, ActivityState())
+
+    private data class ActivityInputs(
+        val txns: List<Txn>,
+        val filter: TxnFilter,
+        val accounts: List<Account>,
+        val categories: List<Category>,
+        val rules: List<PayeeCategory>
+    )
 
     init {
         // Any change the app makes to accounts, balances or transactions lands in
@@ -105,6 +161,10 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { diagnosticsDir().listFiles()?.forEach { it.delete() } }
         }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repo.seedCategoriesOnce() }
+                .onFailure { android.util.Log.w("PaisaVm", "category seed failed", it) }
+        }
         // If the database had to be rebuilt from scratch because the phone's
         // Keystore could no longer open it, say so once. Discovered accounts and
         // transactions come back on the rescan; typed balances and review
@@ -123,8 +183,11 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
         accs: List<Account>,
         txns: List<Txn>,
         anchors: List<ManualAnchor>,
-        budgets: List<Budget>
+        budgets: List<Budget>,
+        categories: List<Category>,
+        rules: List<PayeeCategory>
     ): UiState {
+        val resolver = CategoryResolver.from(rules, payeeCache)
         // The account rollup is shared with the home screen widget, so there is
         // exactly one answer to "how much is in my bank accounts".
         val p = Portfolio.compute(accs, txns, anchors)
@@ -155,7 +218,10 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
                 ?.amount?.takeIf { it > 0 },
             reviewCount = txns.count { it.needsReview },
             allAccounts = accs,
-            insights = Insights.compute(accs, txns, now, payeeCache)
+            insights = Insights.compute(accs, txns, now, payeeCache, resolver),
+            categories = categories,
+            categoryOf = resolver::of,
+            payeeRules = rules.associate { it.payeeKey to it.categoryId }
         )
     }
 
@@ -546,6 +612,107 @@ class Vm(private val app: Application) : AndroidViewModel(app) {
             .forEach { dao.updateTxn(it.copy(excluded = false)) }
         _snackbarEvent.value = SnackbarEvent("Rule removed. Messages like it count again.")
     }
+
+    // ---------------------------------------------------------------- categories
+    /** The payee [t] would share a rule with, or null when none could be read. */
+    fun payeeOf(t: Txn): Payee? = payeeCache.of(t)
+
+    /**
+     * Puts [t] in [categoryId] (null = no category).
+     *
+     * With [forPayee], the choice becomes the payee's rule and this row follows it,
+     * so every past and future payment to them moves together. Without it only
+     * this row changes; taking one row out of a payee's rule stores
+     * [TxnFilter.UNCATEGORIZED] on it, because a plain null would fall straight
+     * back to the rule.
+     */
+    fun setCategory(t: Txn, categoryId: Long?, forPayee: Boolean) =
+        viewModelScope.launch(Dispatchers.IO) {
+            val key = if (forPayee) payeeCache.of(t)?.key else null
+            val prevRow = t.categoryId
+            val prevRule = key?.let { dao.payeeCategory(it) }
+            try {
+                if (key != null) {
+                    if (categoryId == null) dao.deletePayeeCategory(key)
+                    else dao.putPayeeCategory(PayeeCategory(key, categoryId))
+                    dao.setTxnCategory(t.id, null)
+                } else {
+                    val ruled = payeeCache.of(t)?.key?.let { dao.payeeCategory(it) } != null
+                    dao.setTxnCategory(
+                        t.id,
+                        categoryId ?: if (ruled) TxnFilter.UNCATEGORIZED else null
+                    )
+                }
+            } catch (e: Exception) {
+                _snackbarEvent.value =
+                    SnackbarEvent("Could not set the category: ${e.message}", isError = true)
+                return@launch
+            }
+
+            val name = categoryId?.let { id -> ui.value.categoryName(id) }
+            val who = payeeCache.of(t)?.name
+            val msg = when {
+                key != null && categoryId != null -> "Everything from $who is now in $name."
+                key != null -> "Everything from $who is uncategorised now."
+                categoryId != null -> "Moved to $name."
+                else -> "Category removed."
+            }
+            _snackbarEvent.value = SnackbarEvent(msg, actionLabel = "Undo", onAction = {
+                viewModelScope.launch(Dispatchers.IO) {
+                    if (key != null) {
+                        if (prevRule == null) dao.deletePayeeCategory(key) else dao.putPayeeCategory(prevRule)
+                    }
+                    dao.setTxnCategory(t.id, prevRow)
+                }
+            })
+        }
+
+    /** Adds a category at the end of the list. Names are unique, ignoring case. */
+    fun addCategory(name: String) = viewModelScope.launch(Dispatchers.IO) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return@launch
+        if (ui.value.categories.any { it.name.equals(clean, ignoreCase = true) }) {
+            _snackbarEvent.value = SnackbarEvent("\"$clean\" already exists.", isError = true)
+            return@launch
+        }
+        val id = dao.addCategory(Category(name = clean, icon = "tag", sortOrder = dao.maxCategoryOrder() + 1))
+        if (id == -1L) _snackbarEvent.value = SnackbarEvent("\"$clean\" already exists.", isError = true)
+    }
+
+    fun renameCategory(c: Category, name: String) = viewModelScope.launch(Dispatchers.IO) {
+        val clean = name.trim()
+        if (clean.isEmpty() || clean == c.name) return@launch
+        if (ui.value.categories.any { it.id != c.id && it.name.equals(clean, ignoreCase = true) }) {
+            _snackbarEvent.value = SnackbarEvent("\"$clean\" already exists.", isError = true)
+            return@launch
+        }
+        try {
+            dao.renameCategory(c.id, clean)
+        } catch (e: Exception) {
+            _snackbarEvent.value = SnackbarEvent("Could not rename: ${e.message}", isError = true)
+        }
+    }
+
+    /** How many payee rules and single rows a delete would leave uncategorised. */
+    suspend fun categoryUsage(id: Long): Pair<Int, Int> = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        dao.payeeRuleCount(id) to dao.txnCategoryCount(id)
+    }
+
+    fun deleteCategory(c: Category) = viewModelScope.launch(Dispatchers.IO) {
+        dao.deleteCategory(c.id)
+        // A filter pointing at a category that is gone would show an empty list.
+        if (_txnFilter.value.categoryId == c.id) _txnFilter.value = _txnFilter.value.copy(categoryId = null)
+        _snackbarEvent.value = SnackbarEvent("Deleted \"${c.name}\".")
+    }
+
+    /** The drill-down for one category (null = uncategorised), kept current. */
+    fun categoryDetail(categoryId: Long?): Flow<CategoryDetail> =
+        combine(dao.allAsc(), dao.accounts(), dao.payeeCategories()) { txns, accs, rules ->
+            Categories.detail(
+                categoryId, accs, txns, System.currentTimeMillis(),
+                CategoryResolver.from(rules, payeeCache), payeeCache
+            )
+        }.flowOn(Dispatchers.Default)
 
     /** Puts hidden rows back as they were, and drops the rule that hid them. */
     private fun restore(rows: List<Txn>, rule: Pair<String, String>? = null) =

@@ -12,8 +12,10 @@ import java.util.Locale
  * Kotlin with no Android in it, so every figure on the home screen can be tested
  * without a device, and there is one answer to "what did I spend this month".
  *
- * There are no spending categories here, and none are wanted. The two axes are
- * time and payee, both of which the stored messages already carry.
+ * The two main axes are time and payee, both of which the stored messages
+ * already carry. Categories are a third, optional one: the user sets them by
+ * hand, the parser never guesses one, and they are resolved at read time by
+ * [CategoryResolver] - so a figure here never depends on a category existing.
  */
 
 /** One payee with what they took, or gave, over a period. */
@@ -70,7 +72,15 @@ data class InsightData(
 
     val biggest: Txn? = null,
     val noSpendDays: Int = 0,
-    val projectedMonthEnd: Double? = null
+    val projectedMonthEnd: Double? = null,
+
+    /** This month by category, uncategorised included as the null row. */
+    val byCategory: List<CategoryTotal> = emptyList(),
+    /** Share of this month's spending that has a category. */
+    val categoryCoverage: Double = 0.0,
+    val categoryMovers: List<CategoryMovement> = emptyList(),
+    /** True once any counted spend in the window has a category at all. */
+    val anyCategorised: Boolean = false
 ) {
     companion object { val EMPTY = InsightData() }
 }
@@ -147,7 +157,7 @@ object Insights {
     fun daysInMonth(monthStartTs: Long): Int =
         cal(monthStartTs).getActualMaximum(Calendar.DAY_OF_MONTH)
 
-    private fun monthLabel(monthStartTs: Long): String = monthFmt.format(Date(monthStartTs))
+    internal fun monthLabel(monthStartTs: Long): String = monthFmt.format(Date(monthStartTs))
 
     // ------------------------------------------------------- the card bill fix
 
@@ -275,7 +285,8 @@ object Insights {
         accounts: List<Account>,
         txns: List<Txn>,
         now: Long,
-        cache: PayeeCache
+        cache: PayeeCache,
+        categories: CategoryResolver? = null
     ): InsightData {
         val thisMonth = monthStart(now)
         val window = addMonths(thisMonth, -(WINDOW_MONTHS - 1))
@@ -368,6 +379,14 @@ object Insights {
         val repeats = repeats(spends, cache, thisMonth)
         val missed = repeats.filter { !it.seenThisMonth && it.expectedDay <= dom }
 
+        // ---------------------------------------------------------- categories
+        val byCategory = categories?.let { Categories.breakdown(spendThis, it) }.orEmpty()
+        val categorised = byCategory.filter { it.categoryId != null }.sumOf { it.total }
+        val catMovers = categories?.let {
+            Categories.movers(spendThis, spendLast.filter { t -> dayOfMonth(t.ts) <= dom }, it)
+        }.orEmpty()
+        val anyCategorised = categories != null && spends.any { categories.of(it) != null }
+
         return InsightData(
             hasData = true,
             daysOfHistory = daysOfHistory,
@@ -395,13 +414,17 @@ object Insights {
             topSources = sources,
             biggest = spendThis.maxByOrNull { it.amount ?: 0.0 },
             noSpendDays = noSpend,
-            projectedMonthEnd = projected
+            projectedMonthEnd = projected,
+            byCategory = byCategory,
+            categoryCoverage = if (spendThisTotal > 0) categorised / spendThisTotal else 0.0,
+            categoryMovers = catMovers,
+            anyCategorised = anyCategorised
         )
     }
 
     // ----------------------------------------------------------------- pieces
 
-    private fun sum(list: List<Txn>): Double = list.sumOf { it.amount ?: 0.0 }
+    internal fun sum(list: List<Txn>): Double = list.sumOf { it.amount ?: 0.0 }
 
     /** Running spend for day 1 up to [upto], so two months can be drawn together. */
     private fun runningByDay(list: List<Txn>, upto: Int): List<Double> {
@@ -415,7 +438,7 @@ object Insights {
         return perDay.map { run += it; Balance.round2(run) }
     }
 
-    private fun totals(list: List<Txn>, cache: PayeeCache): List<PayeeTotal> {
+    internal fun totals(list: List<Txn>, cache: PayeeCache): List<PayeeTotal> {
         val acc = HashMap<String, MutableList<Txn>>()
         val name = HashMap<String, Payee>()
         for (t in list) {
