@@ -735,3 +735,42 @@ checker cannot actually find this (or any future) release for a real user,
 and the Release page isn't publicly downloadable either. Left as-is
 deliberately for now; revisit (likely: making the repo public) before relying
 on this release for anyone outside repo collaborators.
+
+## 2026-09-25 - foreign-currency charges are converted to rupees automatically
+
+### What changed
+| File | Change | Why |
+|---|---|---|
+| `tools/rules.py`, `tools/codegen.py`, `tools/parser.py`, `parse/*.kt` (regenerated) | A shared `CUR` token (INR, Rs, or USD, EUR, GBP, SGD, AUD, CAD, CHF, JPY, HKD, THB, MYR, NZD) on the ICICI, HDFC, Axis, SBI Card and Kotak card-spend rules and on the generic fallback; `currencyOf()` normalises it | Only ICICI recognised a currency, and only USD; the fallback stamped every message INR |
+| `data/Db.kt` | `Txn` gains `originalAmount` and `fxRate`; database version 12, `MIGRATION_11_12`; queries for the conversion pass | Keeps the printed foreign figure beside the rupee one |
+| `data/Fx.kt` | New. Currency list, `convert`, `autoRate`, `chargedFromLimit` | Pure, tested rules for pricing a foreign charge |
+| `net/FxRates.kt` | New. The day's rate into rupees (Frankfurter, ECB reference rates) | The market rate, and the check on the card's own figure |
+| `data/Repo.kt` | `convertForeign()` runs after every stored message and on every app open | The conversion happens by itself |
+| `ui/Vm.kt`, `ui/TxnScreen.kt` | "Change currency" in the transaction menu, with Undo; rows show the rupee figure with `$23.60` beneath, or "not in ₹ yet" while offline | A way to correct or override the automatic figure |
+| `AndroidManifest.xml`, `README.md`, `MainActivity.kt`, other comments | Privacy wording names the rate lookup as the second network use | Public claims must match the code |
+
+### Why
+`USD 23.60 spent using ICICI Bank Card XX7008 … Avl Limit: INR 1,13,185.17`
+parsed as `currency = USD`, but its 23.60 was stored as the amount and counted
+as ₹23.60 in spend, budgets and insights. The row also printed "₹23.60".
+
+`amount` is now always the rupee figure, so balances, spend, budgets, insights
+and widgets need no change of their own. When a foreign charge is stored, the app
+prices it straight away:
+
+1. If the card's previous message stated its available limit, the drop between
+   the two is exactly what the bank billed in rupees, forex markup included. It is
+   used when it sits within 0.95x-1.12x of the market rate; outside that band
+   something else moved the limit (a payment, a missed SMS) and it is ignored.
+2. Otherwise the ECB market rate for the transaction's day.
+3. Offline, the row stays at its printed figure, flagged "not in ₹ yet", and the
+   next SMS or app open tries again. One failed lookup pauses lookups for two
+   minutes, so a burst of messages costs one timeout.
+
+Rows stored before this version are priced on the first app open. A conversion
+the user made by hand, or setting a row back to INR, is never overwritten.
+
+### Privacy
+The rate lookup is the app's second network use. It runs only when a charge in
+another currency exists, and sends a currency code and a date - no amount,
+account, merchant or message text.

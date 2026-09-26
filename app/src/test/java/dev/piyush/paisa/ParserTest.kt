@@ -253,6 +253,47 @@ class ParserTest {
     }
 
     @Test
+    fun iciciDollarSpendKeepsItsCurrencyAndTheRupeeLimit() {
+        val p = parse("JX-ICICIT-S",
+            "USD 23.60 spent using ICICI Bank Card XX7008 on 25-Sep-26 on ANTHROPIC* CLAU. " +
+            "Avl Limit: INR 1,13,185.17. If not you, call 1800 2662/SMS BLOCK 7008 to 9215676766.")!!
+        assertEquals("ICICI_CC_SPEND1", p.ruleId)
+        assertEquals(Kind.CARD_SPEND, p.kind)
+        assertEquals("USD", p.currency)
+        assertEquals(23.60, p.amount!!, 0.001)
+        assertEquals("7008", p.last4)
+        assertEquals("ANTHROPIC* CLAU", p.party)
+        assertEquals(113185.17, p.availableLimit!!, 0.001)
+    }
+
+    @Test
+    fun hdfcCardSpendInDollarsIsReadAsDollars() {
+        val p = parse("VM-HDFCBK-S",
+            "Spent USD 10.00 On HDFC Bank Card 1234 At AMAZON WEB SERVICES On 2026-09-20:10:00:00 " +
+            "Not You? To Block+Reissue Call 18002586161/SMS BLOCK CC 1234 to 7308080808")!!
+        assertEquals("HDFC_CC_SPEND", p.ruleId)
+        assertEquals("USD", p.currency)
+        assertEquals(10.0, p.amount!!, 0.0)
+        assertEquals("AMAZON WEB SERVICES", p.party)
+    }
+
+    @Test
+    fun genericFallbackKeepsTheCurrency() {
+        val p = parse("VM-HDFCBK-S", "EUR 12.50 debited from your HDFC Bank a/c XX1234 at a merchant abroad")!!
+        assertEquals("GENERIC", p.ruleId)
+        assertEquals("EUR", p.currency)
+        assertEquals(12.50, p.amount!!, 0.0)
+    }
+
+    @Test
+    fun aCurrencyCodeInsideAWordIsNotACurrency() {
+        // "ARCADE 250" must not read as 250 Canadian dollars.
+        val p = parse("VM-HDFCBK-S", "Rs.250 debited from your HDFC Bank a/c XX1234 at PLAYARCADE 250 today")!!
+        assertEquals("INR", p.currency)
+        assertEquals(250.0, p.amount!!, 0.0)
+    }
+
+    @Test
     fun otpAndPromosAreDropped() {
         assertNull(parse("VM-HDFCBK-S", "123456 is the OTP for your transaction. Do not share."))
         assertNull(parse("JD-HDFCBN-S", "Your A/c is pre-approved for a Personal Loan. Check details."))

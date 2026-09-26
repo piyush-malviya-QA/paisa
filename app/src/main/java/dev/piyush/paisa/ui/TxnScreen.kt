@@ -62,6 +62,7 @@ fun TxnScreen(vm: Vm, ui: UiState) {
     var menuTxn by remember { mutableStateOf<Txn?>(null) }
     var markDialogTxn by remember { mutableStateOf<Txn?>(null) }
     var confirmIgnoreTxn by remember { mutableStateOf<Txn?>(null) }
+    var currencyTxn by remember { mutableStateOf<Txn?>(null) }
     val names = ui.allAccounts.associate { it.id to it.name }
     val effective = ui.allAccounts.associate { it.id to (it.linkedTo ?: it.id) }
     val list = remember(all, filter) {
@@ -82,6 +83,7 @@ fun TxnScreen(vm: Vm, ui: UiState) {
                 if (subscribedTxnIds.contains(t.id)) vm.alreadyMarkedNote()
                 else markDialogTxn = t
             },
+            onChangeCurrency = { menuTxn = null; currencyTxn = t },
             onRemove = { menuTxn = null; vm.remove(t) },
             onNotATransaction = { menuTxn = null; confirmIgnoreTxn = t }
         )
@@ -97,6 +99,24 @@ fun TxnScreen(vm: Vm, ui: UiState) {
             confirmText = "Not a transaction",
             onDismiss = { confirmIgnoreTxn = null },
             onConfirm = { confirmIgnoreTxn = null; vm.notATransaction(t) }
+        )
+    }
+
+    currencyTxn?.let { t ->
+        // What the card's own limit says this cost: the drop from the message just
+        // before it on the same card. Read off the list already on screen.
+        val billed = remember(t, all) {
+            val previous = all.filter { it.accountId == t.accountId && it.ts < t.ts }
+                .maxByOrNull { it.ts }
+            if (t.accountId == null) null
+            else Fx.chargedFromLimit(previous?.availableLimit, t.availableLimit)
+        }
+        CurrencyDialog(
+            t = t,
+            billedByCard = billed,
+            fetchRate = vm::fetchRate,
+            onDismiss = { currencyTxn = null },
+            onConfirm = { code, rate -> currencyTxn = null; vm.changeCurrency(t, code, rate) }
         )
     }
 
@@ -231,11 +251,26 @@ private fun TxnRow(
             )
         }
         Spacer(Modifier.width(8.dp))
-        Text(
-            (if (minus) "-" else "+") + "₹" + amount(t.amount),
-            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
-            color = tint
-        )
+        val sign = if (minus) "-" else "+"
+        val figures = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum")
+        val small = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
+        when {
+            t.currency == Fx.INR -> Text(sign + "₹" + amount(t.amount), style = figures, color = tint)
+            // Still the printed foreign number, and still being counted as rupees.
+            // Says so, rather than passing $23.60 off as ₹23.60.
+            Fx.isUnconverted(t) -> Column(horizontalAlignment = Alignment.End) {
+                Text(sign + Fx.format(t.currency, Fx.printed(t)), style = figures, color = tint)
+                // Only while no rate could be fetched - the next SMS or app open retries.
+                Text("not in ₹ yet", style = small, color = MaterialTheme.colorScheme.error)
+            }
+            else -> Column(horizontalAlignment = Alignment.End) {
+                Text(sign + "₹" + amount(t.amount), style = figures, color = tint)
+                Text(
+                    Fx.format(t.currency, t.originalAmount), style = small,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
         // A visible equivalent to the long-press above — nothing else on this row hints
         // that holding it down does something.
         // 48dp, the minimum touch target — it was forced down to 32dp.
@@ -246,6 +281,166 @@ private fun TxnRow(
             )
         }
     }
+}
+
+/** A rate as people write one: up to four decimals, no trailing zeros. */
+private fun rateText(r: Double): String =
+    String.format(Locale.ENGLISH, "%.4f", r).trimEnd('0').trimEnd('.')
+
+/** A number typed into a money field, commas allowed. Null unless it is above zero. */
+private fun positive(s: String): Double? =
+    s.replace(",", "").trim().toDoubleOrNull()?.takeIf { it > 0 && !it.isInfinite() }
+
+/**
+ * Says which currency a transaction was really charged in, and what that came to in
+ * rupees.
+ *
+ * The rate and the rupee total are two views of one number: typing either one
+ * rewrites the other, so a user holding their card statement can type the ₹ figure
+ * the bank actually billed and get its rate - forex markup and all - for free.
+ * The live rate only ever pre-fills; it never overwrites what the user typed.
+ */
+@Composable
+private fun CurrencyDialog(
+    t: Txn,
+    billedByCard: Double?,
+    fetchRate: suspend (code: String, ts: Long) -> dev.piyush.paisa.net.FxRates.RateQuote?,
+    onDismiss: () -> Unit,
+    onConfirm: (code: String, rate: Double?) -> Unit
+) {
+    val printed = Fx.printed(t) ?: 0.0
+    var code by remember {
+        mutableStateOf(if (Fx.supported.any { it.code == t.currency }) t.currency else "USD")
+    }
+    var rateField by remember { mutableStateOf(t.fxRate?.let(::rateText).orEmpty()) }
+    var inrField by remember {
+        mutableStateOf(if (t.fxRate != null) String.format(Locale.ENGLISH, "%.2f", t.amount ?: 0.0) else "")
+    }
+    var fetching by remember { mutableStateOf(false) }
+    var quote by remember { mutableStateOf<dev.piyush.paisa.net.FxRates.RateQuote?>(null) }
+    var fetchFailed by remember { mutableStateOf(false) }
+
+    fun setRate(r: String) {
+        rateField = r
+        inrField = positive(r)?.let { String.format(Locale.ENGLISH, "%.2f", printed * it) }.orEmpty()
+    }
+    fun setInr(v: String) {
+        inrField = v
+        rateField = positive(v)?.takeIf { printed > 0 }?.let { rateText(it / printed) }.orEmpty()
+    }
+
+    LaunchedEffect(code) {
+        quote = null
+        fetchFailed = false
+        if (code == Fx.INR) return@LaunchedEffect
+        // Picking a different currency makes whatever rate was there meaningless.
+        if (code != t.currency || t.fxRate == null) setRate("")
+        fetching = true
+        val q = fetchRate(code, t.ts)
+        fetching = false
+        quote = q
+        fetchFailed = q == null
+        // Fills an empty field only. A rate the user already typed, or the one this
+        // row was saved with, is theirs.
+        if (q != null && rateField.isBlank()) setRate(rateText(q.rate))
+    }
+
+    // Taken from the rupee field when it holds a figure, at full precision, so a
+    // total typed off a statement is saved to the paisa rather than re-derived
+    // from a rate rounded to four places.
+    val rate = positive(inrField)?.takeIf { printed > 0 }?.let { it / printed }
+        ?: positive(rateField)
+    val canSave = code == Fx.INR || (rate != null && printed > 0)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Change currency") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()).animateContentSize()) {
+                Text(t.party ?: "This transaction", style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(14.dp))
+                Text("Charged in", style = MaterialTheme.typography.labelLarge)
+                LazyRow(
+                    contentPadding = PaddingValues(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(Fx.supported, key = { it.code }) { c ->
+                        FilterChip(
+                            selected = code == c.code,
+                            onClick = { code = c.code },
+                            label = { Text(c.code) }
+                        )
+                    }
+                }
+                if (code == Fx.INR) {
+                    Text(
+                        "Counted as ${money(printed)}, the amount in the message.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    return@Column
+                }
+                Text(
+                    "Amount charged: ${Fx.format(code, printed)}",
+                    style = MaterialTheme.typography.bodyLarge
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = rateField,
+                    onValueChange = { setRate(it.filter { ch -> ch.isDigit() || ch == '.' }.take(12)) },
+                    label = { Text("Rate, ₹ per 1 $code") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = inrField,
+                    onValueChange = { setInr(it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(15)) },
+                    label = { Text("In rupees") },
+                    prefix = { Text("₹") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { if (canSave) onConfirm(code, rate) }),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                when {
+                    fetching -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                    quote != null -> Text(
+                        "Market rate for ${quote!!.date}: ${rateText(quote!!.rate)} " +
+                                "(European Central Bank). Your bank may have charged a " +
+                                "little more - edit either field to match your statement.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    fetchFailed -> Text(
+                        "Couldn't fetch a rate. Type the rate, or the rupee amount from " +
+                                "your statement.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                if (billedByCard != null) {
+                    Spacer(Modifier.height(8.dp))
+                    AssistChip(
+                        onClick = { setInr(String.format(Locale.ENGLISH, "%.2f", billedByCard)) },
+                        label = { Text("Card limit dropped ${money(billedByCard)}, use this") },
+                        leadingIcon = { Icon(Icons.Default.CreditCard, null, Modifier.size(18.dp)) }
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onConfirm(code, if (code == Fx.INR) null else rate) }, enabled = canSave) {
+                Text("Save")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 /** The widest interval worth offering: ten years. Past that it is a typo, not a subscription. */
@@ -426,6 +621,7 @@ private fun TxnOptionsSheet(
     isSubscription: Boolean,
     onDismiss: () -> Unit,
     onMarkSubscription: () -> Unit,
+    onChangeCurrency: () -> Unit,
     onRemove: () -> Unit,
     onNotATransaction: () -> Unit
 ) {
@@ -434,6 +630,21 @@ private fun TxnOptionsSheet(
         title = { Text(t.party ?: "This transaction") },
         text = {
             Column {
+                if (t.amount != null) {
+                    OptionRow(
+                        Icons.Default.CurrencyExchange,
+                        "Change currency",
+                        when {
+                            t.currency == Fx.INR ->
+                                "Charged in another currency? Convert it to rupees."
+                            Fx.isUnconverted(t) ->
+                                "${Fx.format(t.currency, Fx.printed(t))} is counted as rupees. Convert it."
+                            else ->
+                                "${Fx.format(t.currency, t.originalAmount)} → ${money(t.amount)} at ${rateText(t.fxRate!!)}."
+                        },
+                        onChangeCurrency
+                    )
+                }
                 OptionRow(
                     Icons.Default.Autorenew,
                     if (isSubscription) "Already a subscription" else "Mark as a subscription",

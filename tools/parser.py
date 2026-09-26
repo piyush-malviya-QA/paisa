@@ -30,6 +30,12 @@ _card_rules = [(rid, bank, kind, acct, re.compile(pat, re.I | re.S), ex)
                for rid, bank, kind, acct, pat, ex in CARD_RULES]
 
 
+def currency_of(token):
+    """"Rs", "Rs.", "INR" or nothing is rupees; anything else is the code as printed."""
+    t = (token or '').strip().rstrip('.').upper()
+    return 'INR' if t in ('', 'RS', 'INR') else t
+
+
 def num(s):
     if s is None: return None
     try: return float(str(s).replace(',', '').strip())
@@ -88,7 +94,7 @@ def _match_rules(rules, bank, text, ts, body):
             am = re.search(ex['avl'], text, re.I)
             if am: avl = num(am.group('avl'))
 
-        cur = 'USD' if (_g(m, 'cur') or '').upper().startswith('USD') else 'INR'
+        cur = currency_of(_g(m, 'cur'))
         party = (_g(m, 'party') or '').strip() or None
         if party: party = re.sub(r'\s{2,}', ' ', party)[:60]
 
@@ -147,7 +153,7 @@ def bank_parser_parse(sender, body, ts=None):
             via_card = bool(not is_card and _g_debit_card.search(text))
             conf = 0.7 if acc4 else 0.45
             return dict(rule='GENERIC', bank=bank, kind=kind, acct=acct, last4=acc4,
-                        amount=num(am.group('amt')), currency='INR', balance=bal,
+                        amount=num(am.group('amt')), currency=currency_of(am.group('cur')), balance=bal,
                         avl_limit=num(avm.group('avl')) if avm else None,
                         party=None, via_card=via_card, confidence=conf, ts=ts,
                         body=body, generic=True)

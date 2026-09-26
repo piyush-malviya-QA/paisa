@@ -79,7 +79,20 @@ data class Txn(
      * The transfer's UTR, normalised. Both legs of one transfer print it, which is
      * what lets them be paired exactly instead of guessed at from amount and time.
      */
-    val transferRef: String? = null
+    val transferRef: String? = null,
+    /**
+     * The amount in [currency], exactly as the bank printed it. Null for INR.
+     *
+     * [amount] stays the rupee figure every balance, spend and budget sums, so a
+     * foreign charge carries its printed number here instead of in [amount].
+     */
+    val originalAmount: Double? = null,
+    /**
+     * Rupees per one unit of [currency] that turned [originalAmount] into [amount].
+     * Null on a foreign row means nobody has converted it yet, and [amount] is still
+     * the printed foreign number - see Fx.isUnconverted.
+     */
+    val fxRate: Double? = null
 )
 
 /** A balance the user typed in by hand. Acts as an anchor from that moment on. */
@@ -289,6 +302,28 @@ interface PaisaDao {
         currency: String, confidence: Double, needsReview: Boolean, sender: String,
         body: String, status: String, ref: String, outRuleIds: Collection<String>
     ): Long
+    // ------------------------------------------------------------ currency conversion
+    /** Foreign charges still counted at their printed number. See Repo.convertForeign. */
+    @Query("""SELECT * FROM txns WHERE currency != 'INR' AND fxRate IS NULL
+              AND excluded = 0 AND amount IS NOT NULL ORDER BY ts ASC""")
+    suspend fun unconvertedForeign(): List<Txn>
+
+    /** The message just before [ts] on one account - where a card's last stated limit lives. */
+    @Query("""SELECT * FROM txns WHERE accountId = :acc AND ts < :ts AND excluded = 0
+              ORDER BY ts DESC LIMIT 1""")
+    suspend fun previousOnAccount(acc: String, ts: Long): Txn?
+
+    /**
+     * Writes an automatic conversion, only onto a row nobody has converted yet. One
+     * statement, so a conversion the user made by hand - or a second pass racing
+     * this one - is never overwritten. The printed figure is kept from the old
+     * amount when an older row never stored it. Returns rows changed.
+     */
+    @Query("""UPDATE txns SET originalAmount = COALESCE(originalAmount, amount),
+                              amount = :amount, fxRate = :rate
+              WHERE id = :id AND currency = :currency AND fxRate IS NULL""")
+    suspend fun applyAutoRate(id: Long, currency: String, amount: Double, rate: Double): Int
+
     @Query("SELECT * FROM txns WHERE excluded = 0 AND needsReview = 0 ORDER BY ts DESC LIMIT :limit")
     fun recent(limit: Int): Flow<List<Txn>>
     @Query("SELECT * FROM txns WHERE excluded = 0 ORDER BY ts ASC")
@@ -389,7 +424,7 @@ data class AccountCount(val id: String, val n: Int)
 @Database(
     entities = [Account::class, Txn::class, ManualAnchor::class, Learned::class,
         Setting::class, RawLog::class, Subscription::class, Budget::class],
-    version = 11, exportSchema = true
+    version = 12, exportSchema = true
 )
 abstract class PaisaDb : RoomDatabase() {
     abstract fun dao(): PaisaDao
@@ -556,9 +591,29 @@ abstract class PaisaDb : RoomDatabase() {
             }
         }
 
+        /**
+         * A "USD 23.60 spent" card message was stored as amount 23.6 and counted as
+         * ₹23.60. These columns let a row keep the printed foreign figure next to
+         * the rupee one. Rows already stored in another currency get their printed
+         * figure copied across, so they show up as "not converted yet" rather than
+         * silently passing for rupees.
+         */
+        /** Exposed so a test runs the statements that actually ship, not a copy of them. */
+        val MIGRATION_11_12_SQL = listOf(
+            "ALTER TABLE txns ADD COLUMN originalAmount REAL",
+            "ALTER TABLE txns ADD COLUMN fxRate REAL",
+            "UPDATE txns SET originalAmount = amount WHERE currency != 'INR'"
+        )
+
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                MIGRATION_11_12_SQL.forEach(db::execSQL)
+            }
+        }
+
         val MIGRATIONS: Array<Migration> =
             arrayOf(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
-                MIGRATION_9_10, MIGRATION_10_11)
+                MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
 
         @Volatile private var instance: PaisaDb? = null
 

@@ -20,12 +20,15 @@ import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
 /**
- * The only file in this app that is allowed to touch a networking API. It fetches
+ * One of the only two files in this app allowed to touch a networking API (the
+ * other is net/FxRates.kt, which fetches an exchange rate for a foreign-currency
+ * charge). It fetches
  * one small JSON file from one hardcoded URL, compares a version number, and
  * returns a result — nothing else. No analytics, no crash reporting, no
  * telemetry belongs anywhere near this module; the "Paisa's only network
- * access is the update check" claim in the manifest and README is only true as
- * long as that stays a rule enforced by not touching this file, not just intent.
+ * access is the update check and the exchange rate" claim in the manifest and
+ * README is only true as long as that stays a rule enforced by not touching
+ * these files, not just intent.
  *
  * Was GitHub Releases; the paisa repo is private, so that URL 404s for anyone
  * without repo access. Now a public Vercel Blob object that tools/release.sh /

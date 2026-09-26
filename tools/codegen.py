@@ -184,7 +184,13 @@ cw('internal val gAccount = rx(%s)' % kstr(R.G_ACCOUNT))
 cw('internal val gCard = rx(%s)' % kstr(R.G_CARD_HINT))
 cw('internal val gDebitCard = rx(%s)\n' % kstr(R.G_DEBIT_CARD_HINT))
 
-cw(r'''internal fun num(s: String?): Double? =
+cw(r'''/** "Rs", "Rs.", "INR" or nothing is rupees; anything else is the code as printed. */
+internal fun currencyOf(token: String?): String {
+    val t = token?.trim()?.trimEnd('.')?.uppercase() ?: return "INR"
+    return if (t == "RS" || t == "INR" || t.isEmpty()) "INR" else t
+}
+
+internal fun num(s: String?): Double? =
     s?.replace(",", "")?.trim()?.toDoubleOrNull()
 
 internal fun last4(s: String?): String? {
@@ -273,7 +279,7 @@ def emit_match(w):
             if (stated == null && r.bal != null) stated = grab(r.bal, text, "bal")
             val avl = r.avl?.let { grab(it, text, "avl") }
 
-            val cur = if (g(m, "cur")?.uppercase()?.startsWith("USD") == true) "USD" else "INR"
+            val cur = currencyOf(g(m, "cur"))
             val party = g(m, "party")?.trim()
                 ?.replace(Regex("""\s{2,}"""), " ")?.take(60)?.ifBlank { null }
 
@@ -382,7 +388,7 @@ bw(r'''        }
                 val stated = grab(balAvl, text, "bal") ?: grab(balPlain, text, "bal")
                 return Parsed("GENERIC", bank, kind,
                     if (isCard) AcctType.CARD else AcctType.BANK,
-                    acc4, num(g(am, "amt")), "INR", stated,
+                    acc4, num(g(am, "amt")), currencyOf(g(am, "cur")), stated,
                     grab(avlLimit, text, "avl"), null, viaCard,
                     if (acc4 != null) 0.7 else 0.45, true)
             }
