@@ -22,6 +22,14 @@ import javax.net.ssl.HttpsURLConnection
  * key, and answers for any past date. On a weekend or holiday it answers with the
  * last working day's rate and says which day that was, so the dialog can too.
  */
+/**
+ * The User-Agent both of the app's network requests send, in place of Android's
+ * default. The default reads like "Dalvik/2.1.0 (Linux; U; Android 14; Pixel 7
+ * Build/...)" - the phone model and OS version, handed to every server asked.
+ * Neither server needs to know either, so neither is told.
+ */
+const val PAISA_USER_AGENT = "Paisa"
+
 object FxRates {
 
     private const val BASE = "https://api.frankfurter.dev/v1/"
@@ -55,6 +63,7 @@ object FxRates {
                 connectTimeout = 5000
                 readTimeout = 5000
                 requestMethod = "GET"
+                setRequestProperty("User-Agent", PAISA_USER_AGENT)
             }
             val body = try {
                 connection.inputStream.bufferedReader().use { it.readText() }
